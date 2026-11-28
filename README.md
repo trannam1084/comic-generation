@@ -6,7 +6,7 @@ Comic Generation là đồ án xây dựng hệ thống chuyển một đoạn t
 
 Đóng góp chính là **Story Consistency Validation & Repair**: kiểm tra đầu ra bằng các điều kiện xác định và giới hạn số lần yêu cầu model sinh lại khi có lỗi. Mô tả ngoại hình nhân vật dùng chung được bổ sung vào prompts để hỗ trợ tính nhất quán giữa các cảnh; hiệu quả về ngữ nghĩa và hình ảnh vẫn cần đánh giá riêng.
 
-**Trạng thái đối chiếu main ngày 21/11/2026:** CPU mock pipeline đã hoạt động; Qwen story + CPU mock image đã có một GPU integration smoke thành công. Offline Evaluation Harness đã merge qua [PR #33](https://github.com/trannam1084/comic-generation/pull/33). Dataset và Gradio UI ở PR #20/#27 vẫn chưa merge. Chưa có full pipeline sử dụng ảnh diffusion được nghiệm thu.
+**Trạng thái đối chiếu `main` ngày 28/11/2026 (kiểm tra mã nguồn và PR, không chạy lại GPU):** CPU mock pipeline và Gradio UI demo đã có trên `main`; Qwen story + CPU mock image có một GPU integration smoke được ghi nhận. Offline Evaluation Harness đã merge qua [PR #33](https://github.com/trannam1084/comic-generation/pull/33); Gradio UI đã merge qua [PR #27](https://github.com/trannam1084/comic-generation/pull/27). [PR #20](https://github.com/trannam1084/comic-generation/pull/20) đã đóng **không merge**, nên không coi dataset/rubric ở PR này là chức năng trên `main`. Chưa nghiệm thu pipeline end-to-end với ảnh diffusion thực.
 
 ## 2. Kiến trúc hệ thống
 
@@ -45,8 +45,8 @@ Warnings không tự kích hoạt repair. Backend/infrastructure failure đượ
 | PR liên quan | Trạng thái đã xác minh |
 | --- | --- |
 | [#33 — Offline Evaluation Harness](https://github.com/trannam1084/comic-generation/pull/33) | Đã merge, gồm root matching và human gold-readiness fixes. |
-| [#20 — Dataset và evaluation của TV3](https://github.com/trannam1084/comic-generation/pull/20) | Open; chưa nghiệm thu official dataset/rubric. |
-| [#27 — Gradio UI của TV2](https://github.com/trannam1084/comic-generation/pull/27) | Open; chưa phát hành UI này trên main. |
+| [#20 — Dataset và evaluation của TV3](https://github.com/trannam1084/comic-generation/pull/20) | Closed, **not merged**; không đại diện cho official dataset/rubric trên `main`. |
+| [#27 — Gradio UI của TV2](https://github.com/trannam1084/comic-generation/pull/27) | **Merged**; `app.py` hỗ trợ `--demo` với shared CPU mock pipeline. |
 
 ## 4. Công nghệ sử dụng
 
@@ -62,7 +62,7 @@ Warnings không tự kích hoạt repair. Backend/infrastructure failure đượ
 
 Các thực nghiệm Qwen nêu dưới đây dùng revision `aa8e72537993ba99e69dfaafa59ed015b17504d1`, FP16, `cuda:0`, batch 1, greedy decoding và `max_new_tokens=1024`. Story prompt là `storyboard-v1.0-baseline-001`; repair prompt là `storyboard-repair-v1.0-deterministic-001`.
 
-Gradio thuộc phần UI đang review; SDXL/real diffusion chưa có đường chạy được nghiệm thu trong shared factory. Việc có interface Image Generation không đồng nghĩa đã có kết quả ảnh diffusion.
+Gradio UI demo đã nằm trên `main`, nhưng **không phải giao diện inference AI thật**. `app.py` chỉ khởi chạy được với `--demo` và shared mock pipeline; chạy không có `--demo` sẽ dừng với thông báo chưa cấu hình pipeline thật. SDXL/real diffusion chưa có đường chạy được nghiệm thu trong shared factory. Việc có interface Image Generation hay module SDXL riêng không đồng nghĩa đã có kết quả ảnh diffusion end-to-end.
 
 ## 5. Cài đặt môi trường
 
@@ -122,6 +122,26 @@ outputs/comic-<unique>/
 ```
 
 Với `--output-dir outputs/demo`, thư mục run nằm bên dưới `outputs/demo/`. Comic mặc định có kích thước **1060 × 1320 pixels**. Các ảnh mock có màu nền, số cảnh và seed để kiểm tra luồng xử lý; chúng không minh họa nội dung truyện bằng diffusion.
+
+### Gradio UI demo (CPU mock)
+
+Cài thêm bộ thư viện UI từ repository root (bao gồm các dependencies CPU thông qua `-r requirements.txt`):
+
+```bash
+.venv/bin/python -m pip install -r requirements-ui.txt
+.venv/bin/python app.py --demo --port 7860
+```
+
+Windows PowerShell:
+
+```powershell
+.\\.venv\\Scripts\\python.exe -m pip install -r requirements-ui.txt
+.\\.venv\\Scripts\\python.exe app.py --demo --port 7860
+```
+
+Mở địa chỉ local Gradio hiển thị trong terminal (mặc định `http://127.0.0.1:7860`). UI có ví dụ tóm tắt lấy từ `examples/storyboard.json`, gallery 4 cảnh, ảnh 2×2, file PNG tải xuống, Storyboard JSON, image prompts, và thông tin lần chạy. Đầu ra lưu dưới `outputs/demo_ui/comic-<unique>/`. **Chế độ này chỉ hỗ trợ đúng tóm tắt fixture và ảnh mock; không sinh truyện tự do hoặc ảnh diffusion.** UI hiển thị một trạng thái đang chạy rồi kết quả; không cam kết streaming từng panel. Không chạy `python app.py` mà thiếu `--demo`.
+
+### Kiểm thử CPU
 
 Có thể chạy CPU tests từ repository root:
 
@@ -212,7 +232,7 @@ docs/                  # Tài liệu kỹ thuật theo từng task
 data/                  # Khu vực dữ liệu; official dataset còn chờ review
 ```
 
-`app.py` hiện chưa cung cấp Gradio production entry point trên main. Các notebooks thực nghiệm local và ZIP artifacts không mặc nhiên là files đã phát hành trong repository.
+`app.py` hiện có Gradio **mock demo entry point** (`python app.py --demo`) trên `main`; chưa có UI production để chọn Qwen/real image backend. Các notebooks thực nghiệm local và ZIP artifacts không mặc nhiên là files đã phát hành trong repository.
 
 ## 10. Phân công nhóm
 
@@ -229,9 +249,10 @@ Ownership và phối hợp review được mô tả trong [CONTRIBUTING.md](CONT
 - B0/B1 mới được so sánh trên 12 development inputs; integration smoke chỉ gồm một input. Chưa đủ bằng chứng để kết luận khả năng tổng quát hóa.
 - Structurally accepted vẫn có thể sai ngữ nghĩa. Semantic Reviewer V1/V2 giữ cho offline analysis, không dùng làm production hard gate hoặc automatic repair trigger.
 - Mock images không phản ánh khả năng minh họa hoặc character consistency của model ảnh. Chưa nghiệm thu SDXL/real diffusion trong shared factory.
-- Official dataset, human gold, rubric và matching policy còn cần TV1/TV3 sign-off. Gradio UI PR #27 vẫn open.
+- Official dataset, human gold, rubric và matching policy còn cần TV1/TV3 sign-off. PR #20 đã đóng không merge; Gradio UI PR #27 đã merge nhưng chỉ chạy mock demo.
 - Chưa xác nhận toàn bộ main trên Windows 11; môi trường GPU và dependency versions có thể khác giữa các Kaggle sessions.
 - Chưa có automatic GPU offloading manager hoặc đánh giá đầy đủ tài nguyên khi kết hợp Qwen với real image backend.
+- README chỉ đối chiếu mã nguồn/PR hiện tại; số liệu benchmark được giữ nguyên như bằng chứng lịch sử, **không phải kết quả tái chạy ngày 28/11/2026**.
 
 ## 12. Tài liệu tham khảo và quyền sử dụng
 
