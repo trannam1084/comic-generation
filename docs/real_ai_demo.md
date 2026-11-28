@@ -7,6 +7,24 @@
 - `python app.py --demo`: CPU, một truyện Thỏ/Rùa theo fixture, bốn ảnh mock có số thứ tự. Dùng để kiểm tra UI và luồng render; **không sinh tranh thật**.
 - `python app.py --real --story-device cuda:0 --image-device cuda:1`: Qwen2.5-3B-Instruct sinh Storyboard cho một summary tiếng Việt mới; nếu validation có hard errors, Bounded Repair thử lại tối đa hai lần; PromptBuilder tạo bốn prompts; SDXL vẽ bốn ảnh trên GPU thứ hai; Renderer ghép thành PNG. **Không fallback sang mock** khi phát sinh lỗi.
 
+## Xem comic thật đã sinh trước trên laptop không có GPU
+
+Sao chép **PNG thật được phép sử dụng** từ những lần thực nghiệm SDXL đã kiểm tra vào các thư mục sau (không tự tạo ảnh hoặc đưa private evidence lên GitHub public):
+
+```text
+outputs/offline_previews/
+  story_013/comic.png
+  story_027/comic.png
+```
+
+Cài dependencies UI (`pip install -r requirements-ui.txt`) rồi chạy:
+
+```bash
+python app.py --offline --offline-dir outputs/offline_previews --port 7860
+```
+
+Giao diện liệt kê các thư mục truyện có `comic.png` hợp lệ để xem và tải. Nó **không gọi Qwen/SDXL và không sinh mới**. Nếu không có file ảnh thật, chương trình sẽ báo lỗi thay vì hiện các ô màu mock. Không tự đưa truyện minh họa mới vào repo nếu thiếu license hoặc provenance.
+
 ## GPU và thư viện
 
 Chế độ real hiện yêu cầu **hai GPU CUDA riêng**. GPU 0 dùng Qwen; GPU 1 dùng SDXL. Không dùng một GPU cho cả hai cho tới khi có cơ chế offload được kiểm thử. Nhóm đã dùng Kaggle với hai Tesla T4; môi trường Kaggle thay đổi theo session và cần xác minh GPU, quota, license, versions trước mỗi lần thực nghiệm.
