@@ -262,3 +262,7 @@ Ownership và phối hợp review được mô tả trong [CONTRIBUTING.md](CONT
 - Thực nghiệm và tái lập: [Kaggle workflow](docs/kaggle_workflow.md), [offline evaluation](docs/evaluation_workflow.md).
 
 Mã nguồn repository sử dụng [MIT License](LICENSE). Model, dataset, tài liệu tham khảo và font có điều kiện sử dụng riêng; xem [font provenance](assets/fonts/PROVENANCE.md) và [font license](assets/fonts/OFL.txt). MIT của repository không thay thế quyền sử dụng các tài sản bên ngoài. Legacy scripts được giữ ngoài pipeline; không phân phối chúng hoặc dữ liệu chưa được xác minh quyền sử dụng.
+
+## 13. Chế độ AI thật đang thử nghiệm (nhánh tính năng)
+
+Ngoài `python app.py --demo` (CPU mock/fixture), mã nguồn có thêm `python app.py --real --story-device cuda:0 --image-device cuda:1` để nối Qwen với SDXL và Gradio. **Yêu cầu hai GPU CUDA riêng, thư viện inference tùy chọn và nghiệm thu end-to-end; chưa phải bản phát hành đã chạy GPU thành công**. Không dùng lệnh này trên laptop chỉ có CPU. Xem [Hướng dẫn thực nghiệm AI thật](docs/real_ai_demo.md) để cài dependencies, xác minh GPU, chạy và lưu bằng chứng. Không gọi demo mock là sinh ảnh AI thật.
