@@ -52,9 +52,16 @@ def build_pipeline(
             raise ValueError("Repair budget dương cần explicit repair_backend; không có mock fallback repair.")
         initial = initial_backend if initial_backend is not None else MockStoryBackend()
         story_stage = RepairStoryStageAdapter(BoundedRepairController(initial, repair_backend, max_retries=config.max_retries))
+    if image_backend is None:
+        if config.image_backend == 'sdxl':
+            # Lazy imports and construction: GPU weights are loaded only on generate().
+            from src.image_generator.sdxl_generator import SDXLConfig, SDXLImageGenerator
+            image_backend = SDXLImageGenerator(SDXLConfig(device=config.resolved_image_device))
+        else:
+            image_backend = MockImageGenerator()
     return ComicPipeline(
         story_stage,
         prompt_stage if prompt_stage is not None else LegacyPromptBuilderAdapter(PromptBuilder()),
-        ImageStageAdapter(image_backend if image_backend is not None else MockImageGenerator(), base_seed=config.base_seed),
+        ImageStageAdapter(image_backend, base_seed=config.base_seed),
         RenderStageAdapter(renderer_backend if renderer_backend is not None else ComicRenderer(), output_root=config.output_root),
     )

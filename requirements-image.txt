@@ -1,0 +1,6 @@
+# Optional Kaggle/CUDA image generation dependencies (not installed for CPU demo).
+# Install after choosing a compatible PyTorch/CUDA build for the Kaggle runtime.
+# Not a version lockfile; see docs/real_ai_demo.md.
+-r requirements-llm.txt
+diffusers
+accelerate
