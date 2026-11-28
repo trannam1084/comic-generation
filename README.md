@@ -92,14 +92,23 @@ Dependencies GPU được tách trong [requirements-llm.txt](requirements-llm.tx
 
 Gradio UI đã merge qua PR #27. Backend mock chỉ nhận **summary mẫu** trong nút Ví dụ, không tự sinh truyện tùy ý và không dùng GPU. Từ repository root, với Python 3.12 và môi trường ảo đã tạo:
 
+Linux:
+
 ```bash
-python -m pip install -r requirements-ui.txt
-python app.py --demo
+.venv/bin/python -m pip install -r requirements-ui.txt
+.venv/bin/python app.py --demo --port 7860
 ```
 
-Mở địa chỉ hiển thị (mặc định `http://127.0.0.1:7860`), chọn summary tại **Ví dụ**, bấm **Tạo truyện tranh**, xem 4 panels/Storyboard/prompts và tải comic PNG 2×2. Chuẩn bị sẵn ảnh dự phòng nếu máy trình chiếu không chạy được Gradio. Không gọi chế độ này là live SDXL/Qwen.
+Windows PowerShell:
 
-Tài liệu cho giảng viên và kịch bản 5 phút: [Hồ sơ xem trước](docs/BAO_CAO_GUI_GIANG_VIEN.md) và [Demo 5 phút](docs/DEMO_5_PHUT.md) (đang ở PR #42, các liên kết chỉ hoạt động trên nhánh chứa tài liệu). Báo cáo PDF/DOCX cần được TV1 tải lên nhánh review riêng trước khi merge.
+```powershell
+.\\.venv\\Scripts\\python.exe -m pip install -r requirements-ui.txt
+.\\.venv\\Scripts\\python.exe app.py --demo --port 7860
+```
+
+Mở địa chỉ hiển thị (mặc định `http://127.0.0.1:7860`), chọn summary tại **Ví dụ**, bấm **Tạo truyện tranh**, xem gallery 4 panels, Storyboard JSON, image prompts và tải comic PNG 2×2. Kết quả lưu trong `outputs/demo_ui/comic-<unique>/`. UI hiển thị trạng thái bắt đầu rồi trả kết quả, không streaming từng panel. `python app.py` **không có** `--demo` sẽ dừng vì chưa có cấu hình UI cho pipeline thật. Chuẩn bị ảnh dự phòng nếu máy trình chiếu không chạy được Gradio. Không gọi chế độ này là live SDXL/Qwen.
+
+Tài liệu cho giảng viên và kịch bản 5 phút: [Hồ sơ xem trước](docs/BAO_CAO_GUI_GIANG_VIEN.md) và [Demo 5 phút](docs/DEMO_5_PHUT.md) (đã có trên `main` qua PR #42). **Đây chưa phải báo cáo PDF chính thức**; file PDF đã duyệt chưa được upload. Xem [hướng dẫn bàn giao báo cáo](docs/reports/README.md).
 
 ## 6. Hướng dẫn chạy CPU mock pipeline
 
