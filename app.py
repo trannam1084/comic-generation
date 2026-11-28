@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent
 OUTPUT_DIR = ROOT / "outputs"
 DEMO_OUTPUT_DIR = OUTPUT_DIR / "demo_ui"
+REAL_OUTPUT_DIR = OUTPUT_DIR / "real_ui"
 EXAMPLE_STORYBOARD = ROOT / "examples" / "storyboard.json"
 
 EXPECTED_PANELS = 4
@@ -227,6 +228,8 @@ def create_demo(pipeline: PipelineLike, *, demo_mode: bool):
         )
         if is_demo:
             gr.Markdown(DEMO_BANNER)
+        else:
+            gr.Markdown("**AI thật (GPU):** Qwen sinh Storyboard, SDXL vẽ 4 ảnh. Không sử dụng mock khi model gặp lỗi.")
         summary_box = gr.Textbox(
             label="Tóm tắt truyện (tiếng Việt)",
             lines=5,
@@ -281,6 +284,33 @@ def build_demo_pipeline() -> tuple[ComicPipeline, PipelineConfig]:
     return build_pipeline(config), config
 
 
+def build_real_pipeline(*, story_device: str = "cuda:0", image_device: str = "cuda:1") -> tuple[ComicPipeline, PipelineConfig]:
+    """Qwen + SDXL thật, mỗi model trên GPU riêng. Constructor không tải weights."""
+    config = PipelineConfig(
+        story_backend="qwen",
+        image_backend="sdxl",
+        story_device=story_device,
+        image_device=image_device,
+        output_dir=REAL_OUTPUT_DIR,
+    )
+    return build_pipeline(config), config
+
+
+def validate_real_runtime(story_device: str, image_device: str) -> None:
+    """Kiểm tra có đủ hai GPU trước khi mở UI; không tải weights hoặc chạy inference."""
+    try:
+        import torch
+    except ImportError as exc:
+        raise RuntimeError(
+            "Chế độ --real yêu cầu PyTorch/CUDA; cài requirements-llm.txt và requirements-image.txt trên Kaggle."
+        ) from exc
+    if not torch.cuda.is_available():
+        raise RuntimeError("Chế độ --real yêu cầu CUDA, không fallback sang ảnh mock.")
+    selected = [int(device.split(":")[1]) for device in (story_device, image_device)]
+    if any(index >= torch.cuda.device_count() for index in selected):
+        raise RuntimeError("Không đủ GPU CUDA cho Qwen và SDXL trên hai GPU tách biệt.")
+
+
 def launch_kwargs(port: int, output_root: Path) -> dict[str, Any]:
     """Tham số launch của chế độ demo: chỉ cho phép phục vụ file trong thư mục output của demo."""
     return {"server_port": port, "allowed_paths": [str(Path(output_root).resolve())]}
@@ -288,19 +318,27 @@ def launch_kwargs(port: int, output_root: Path) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Gradio UI cho AI Comic Generation")
-    parser.add_argument("--demo", action="store_true", help="dùng pipeline dùng chung với backend mock")
+    mode = parser.add_mutually_exclusive_group(required=False)
+    mode.add_argument("--demo", action="store_true", help="CPU mock demo (một summary mẫu)")
+    mode.add_argument("--real", action="store_true", help="Qwen + SDXL thật trên hai GPU CUDA")
+    parser.add_argument("--story-device", default="cuda:0", help="Qwen GPU cho --real, mặc định cuda:0")
+    parser.add_argument("--image-device", default="cuda:1", help="SDXL GPU cho --real, mặc định cuda:1")
     parser.add_argument("--port", type=int, default=7860)
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    if not args.demo:
-        raise SystemExit(
-            "Chưa có cấu hình pipeline thật cho UI (chờ TV1 tích hợp). "
-            "Dùng `python app.py --demo` để chạy với backend mock."
-        )
+    if not args.demo and not args.real:
+        raise SystemExit("Chọn rõ chế độ: `python app.py --demo` hoặc `python app.py --real`.")
 
-    pipeline, config = build_demo_pipeline()
-    demo = create_demo(pipeline, demo_mode=True)
+    if args.real:
+        # Từ chối cấu hình 1 GPU trước khi tải model; không fallback sang mock.
+        pipeline, config = build_real_pipeline(
+            story_device=args.story_device, image_device=args.image_device
+        )
+        validate_real_runtime(config.resolved_story_device, config.resolved_image_device)
+    else:
+        pipeline, config = build_demo_pipeline()
+    demo = create_demo(pipeline, demo_mode=args.demo)
     Path(config.output_root).mkdir(parents=True, exist_ok=True)
     demo.launch(**launch_kwargs(args.port, config.output_root))
 
