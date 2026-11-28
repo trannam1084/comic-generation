@@ -51,7 +51,7 @@ def test_alias_and_independent_devices():
 
 
 @pytest.mark.parametrize('kwargs', [
-    {'story_backend': 'real'}, {'image_backend': 'sdxl'}, {'story_backend': 'Qwen'},
+    {'story_backend': 'real'}, {'image_backend': 'unknown'}, {'story_backend': 'Qwen'},
     {'story_backend': 'qwen'}, {'story_device': 'cuda:0'}, {'image_device': 'cuda:0'},
     {'device': 'cpu', 'story_device': 'cpu'}, {'device': 'cpu', 'image_device': 'cpu'},
     {'story_device': True}, {'image_device': False}, {'device': 1},
