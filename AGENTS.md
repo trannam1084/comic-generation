@@ -26,7 +26,7 @@ Pipeline:
 
 Vietnamese Summary → Input Validation → LLM Story Generation → Storyboard Validation & Repair → Image Prompt Builder → Image Generation → Caption Rendering → Four-Panel Comic.
 
-Gradio UI dự kiến là lớp giao diện gọi pipeline. Kiến trúc hiện là thiết kế, chưa phải pipeline đã hoạt động; xem `docs/architecture.md`.
+Shared pipeline đã được triển khai và tích hợp với Gradio ở ba chế độ: `--demo` (CPU mock), `--offline` (xem PNG có sẵn kèm provenance) và `--real` (Qwen + SDXL trên hai CUDA GPU riêng). **Code + CPU tests đã có, GPU end-to-end chưa nghiệm thu**. Xem `docs/real_ai_demo.md` và `docs/system_release_checklist.md`.
 
 ## 4. Phạm vi dự án
 
@@ -56,7 +56,7 @@ Không khẳng định hiệu quả của các đóng góp nếu chưa có thự
 - GPU: 2 Tesla T4, mỗi GPU 14.56 GiB VRAM.
 - Bitsandbytes chưa được cài đặt.
 
-Cấu hình trên được lấy từ một phiên Kaggle thực tế và có thể thay đổi giữa các session.
+Cấu hình trên là thông tin **lịch sử từ một phiên Kaggle**, không phải dependency lockfile hay xác nhận môi trường của mỗi người chạy. CPU CI hiện kiểm tra Python 3.12 và `requirements-test.txt`; các nhóm dependency GPU được cài riêng và phải kiểm tra tương thích thực tế.
 
 Không tự động nâng cấp hoặc hạ cấp dependencies.
 
@@ -88,7 +88,7 @@ Các số đo là kết quả nhóm đã ghi nhận từ một smoke test, khôn
 
 Chưa hoàn thành đánh giá trên development set và kiểm tra đầy đủ giấy phép model.
 
-Image model chưa được lựa chọn chính thức.
+**Trạng thái hiện tại (29/11/2026):** image backend SDXL sử dụng model `Lykon/dreamshaper-xl-v2-turbo`, pinned revision `f70ad5bce436c640d23fc02cd0a6ccc787280b6e`. Các số liệu Qwen smoke test 256 tokens phía trên là **lịch sử**, không phải cấu hình mặc định của Qwen backend hiện hành (1024 `max_new_tokens`). Model không được tải trong CPU mock; full Qwen→SDXL→Gradio trên GPU chưa được nghiệm thu.
 
 ## 7. Data Contract
 
@@ -107,7 +107,7 @@ image_prompt_en là base prompt mô tả cảnh. Image Prompt Builder sẽ bổ 
 
 Đọc examples/storyboard.json trước khi thay đổi interface.
 
-Đặc tả kiểu dữ liệu và các điểm chưa thống nhất: `docs/data_contract.md`. TV2 tại commit `899f99f` đang dùng dataclass và tuple trong `src/image_generator/schemas.py`; chưa sửa schema, PromptBuilder hoặc fixture để chuyển interface trước khi review với TV2.
+Đặc tả và hợp đồng hiện hành: `docs/data_contract.md`, `src/storyboard/schema.py`, `src/image_generator/schemas.py`, `src/pipeline.py` và `src/pipeline_adapters.py`. Mốc TV2 tại commit `899f99f` là lịch sử, không phải trạng thái tích hợp trên `main`.
 
 Không tự ý sửa Data Contract nếu chưa có sự đồng ý của nhóm trưởng.
 
@@ -158,14 +158,14 @@ Image prompts sử dụng tiếng Anh.
 - Kiểm tra repository thực tế trước khi chỉnh sửa.
 - Ưu tiên sửa code hiện có thay vì tạo module trùng lặp.
 - Tách biệt inference, validation, rendering và evaluation.
-- Backend mock phải chạy được trên CPU khi được triển khai; hiện chưa có mock pipeline hoàn chỉnh.
+- Backend mock chạy trên CPU đã có test và dùng cho `--demo`; không gọi placeholder là ảnh AI thật.
 - Không tự động tải model khi import module.
 - Không tự động chạy GPU inference ở môi trường không có GPU.
 - Không tạo kết quả hoặc benchmark giả.
 - Không che giấu lỗi bằng fallback tạo nội dung truyện giả.
 - Không hardcode token hoặc API key.
 - Không commit model weights lớn.
-- Development mặc định `mock`/`mock`/`cpu`; cấu hình Kaggle được chọn riêng. `configs/settings.yaml` và `.env.example` hiện là đặc tả cấu hình, chưa có loader.
+- Development mặc định `mock`/`mock`/`cpu`. Đã có explicit configuration loader cho YAML/environment; không đọc ambient .env. Chế độ `--real` chọn Qwen CUDA và SDXL CUDA riêng, không silent fallback; đòi GPU approval trước mỗi thực nghiệm.
 - Không yêu cầu laptop cài toàn bộ GPU stack; dependency CPU và các nhóm inference được phân biệt trong `docs/environment.md`.
 - Không xóa file hoặc thay đổi lịch sử Git khi chưa được cho phép.
 
@@ -202,22 +202,18 @@ Chỉ triển khai task đang được yêu cầu.
 
 Không tự động chuyển sang giai đoạn tiếp theo khi chưa có xác nhận của nhóm trưởng.
 
-## 13. Trạng thái hiện tại
+## 13. Trạng thái hiện tại (đối chiếu 29/11/2026)
 
-- Đã xác định bài toán và kiến trúc.
-- Đã chạy Kaggle Hardware Audit.
-- Đã chạy Dependency & GPU Smoke Test.
-- Đã chạy Qwen2.5-3B-Instruct inference thành công trên một mẫu.
-- Chưa hoàn tất License Review.
-- Chưa hoàn tất kiểm thử structured storyboard generation.
-- Audit tại nền `809350b`: toàn bộ `src/` và `app.py` vẫn là placeholder; datasets và tests tại nền này chưa có nội dung. Ba notebook 01/03/04 chưa phải notebook JSON hợp lệ.
-- `origin/feature/image-pipeline` tại `899f99f` có PromptBuilder, schemas và sáu test functions; chưa tích hợp vào branch hiện tại, chưa chạy tests trong task nền tảng.
-- Commit `809350b` xóa `models/`; parent là `9abb8d211b5806d674cf9ff1abfdd940440780cf`.
-- Quyết định của nhóm: không đưa legacy vào pipeline chính. Giữ `crawler.py` và `data_normalizer.py` trong backup ngoài repository; chưa đưa lên GitHub hoặc `references/legacy/` do quyền sử dụng chưa xác minh đầy đủ. Giữ nguyên các file local ignored đang tồn tại; không khôi phục bốn placeholder rỗng hoặc CSV cũ theo mặc định.
-
-Tài liệu AI VIET NAM – AIO2025 là nguồn tham khảo được nhóm nêu tên; repository chưa có PDF/phiên bản/trang đối chiếu. Không gán chi tiết thiết kế hay cải tiến của nhóm cho PDF khi chưa có dẫn chứng. `docs/model_selection.md` ghi rõ ứng viên model và phần License Review còn mở.
-
-Không suy diễn rằng toàn bộ pipeline đã hoạt động.
+- `main` đã merge PR #44 và #45: shared pipeline, validator/repair, SDXL backend, Gradio ba chế độ và audit hardening; CPU Actions PASS trên PR #45. Không suy ra GPU E2E PASS từ CPU CI.
+- `python app.py --demo`: CPU fixture/mock, một summary exact-match, bốn ảnh placeholder + caption + PNG. Trạng thái: CPU-tested.
+- `python app.py --offline`: xem/tải PNG SDXL **có sẵn**, yêu cầu `comic.png` và `provenance.json` có checksum + xác nhận quyền dùng; không sinh ảnh AI. Software CPU-tested; chưa có album cuối do nhóm duyệt được đưa lên repository.
+- `python app.py --real --story-device cuda:0 --image-device cuda:1`: code tích hợp Qwen→Storyboard→Validation/Bounded Repair→PromptBuilder→SDXL→Renderer; yêu cầu hai CUDA GPUs riêng biệt. Trạng thái: **REAL AI INTEGRATION IMPLEMENTED — GPU E2E NOT YET VERIFIED**.
+- Đã có đánh giá offline/Task 6 và các SDXL image artifacts lịch sử; không coi đó là validation của đường chạy Gradio real hiện tại.
+- PR #41 đã đóng không merge vì README/CI/checklist cũ được thay thế. PR #42 merge báo cáo dạng Markdown xem trước; PR #45 đã merge hardening.
+- Issue #13 còn mở; không tạo release tag hoặc tuyên bố ready-for-final-release cho đến khi có GPU E2E, review ảnh, giấy phép/provenance, PDF cuối và nhóm phê duyệt.
+- Tài liệu chính về giới hạn và các bước: [README](README.md), [Real AI demo](docs/real_ai_demo.md), [Release checklist](docs/system_release_checklist.md).
+- Những ghi chú về placeholder, nhánh TV2 `899f99f`, commit `809350b`, notebook 01/03/04 chưa hợp lệ và cấu hình Qwen 256-token là **audit lịch sử**; không dùng để khẳng định trạng thái code hiện hành.
+- Không sửa raw experimental artifacts, annotations riêng tư, datasets không được phép, hay tăng chỉ số bằng dữ liệu tự tạo.
 
 ## 14. Kaggle execution và experiment artifacts
 
