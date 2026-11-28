@@ -1,6 +1,6 @@
-# Planned CPU dependencies for schema, rendering, YAML and tests.
-# Versions are not pinned; the full development environment is not verified.
-# No complete mock pipeline; see docs/environment.md.
+# CPU dependencies for the working shared mock story/image pipeline and tests.
+# Versions are intentionally ranged/unpinned; use Python 3.12 per README.
+# Gradio UI needs the separate requirements-ui.txt; SDXL/Qwen GPU deps are separate.
 pydantic>=2,<3
 Pillow
 PyYAML
