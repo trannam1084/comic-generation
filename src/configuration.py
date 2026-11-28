@@ -39,8 +39,8 @@ class PipelineConfig:
     def __post_init__(self) -> None:
         if type(self.story_backend) is not str or self.story_backend not in {'mock', 'qwen'}:
             raise ValueError('story_backend chỉ hỗ trợ mock hoặc qwen.')
-        if type(self.image_backend) is not str or self.image_backend != 'mock':
-            raise ValueError('image_backend hiện chỉ hỗ trợ mock; không fallback.')
+        if type(self.image_backend) is not str or self.image_backend not in {'mock', 'sdxl'}:
+            raise ValueError('image_backend chỉ hỗ trợ mock hoặc sdxl; không fallback.')
         if self.device is not None and (self.story_device is not None or self.image_device is not None):
             raise ValueError('Không kết hợp device alias và story_device/image_device.')
         for name in ['device', 'story_device', 'image_device']:
@@ -53,8 +53,14 @@ class PipelineConfig:
                 raise ValueError('Mock story chỉ hỗ trợ cpu.')
         elif re.fullmatch(r'cuda:[0-9]+', story) is None:
             raise ValueError('Qwen cần explicit story_device dạng cuda:N; không tự đổi CPU sang GPU.')
-        if self.resolved_image_device != 'cpu':
-            raise ValueError('Mock image chỉ hỗ trợ cpu.')
+        if self.image_backend == 'mock':
+            if self.resolved_image_device != 'cpu':
+                raise ValueError('Mock image chỉ hỗ trợ cpu.')
+        elif re.fullmatch(r'cuda:[0-9]+', self.resolved_image_device) is None:
+            raise ValueError('SDXL cần explicit image_device dạng cuda:N.')
+        if (self.story_backend == 'qwen' and self.image_backend == 'sdxl'
+                and story == self.resolved_image_device):
+            raise ValueError('Qwen + SDXL cần hai GPU khác nhau; không chạy chung GPU khi chưa có offloading.')
         if self.max_retries is None:
             object.__setattr__(self, 'max_retries', 2 if self.story_backend == 'qwen' else 0)
         if type(self.max_retries) is not int or self.max_retries < 0:
