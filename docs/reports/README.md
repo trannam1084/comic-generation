@@ -5,7 +5,7 @@
 
 Bản Word để nhóm chỉnh sửa có thể lưu riêng (hoặc upload kèm khi được yêu cầu); đối với giảng viên, PDF là phiên bản cố định dễ xem trực tiếp trên GitHub.
 
-**Hiện thư mục chỉ có hướng dẫn, chưa có file PDF được upload vào GitHub.** Không dùng liên kết đến file chưa tồn tại để gửi giảng viên.
+**Trạng thái 28/11/2026:** Chưa có PDF báo cáo cuối được upload vào GitHub. Các file Markdown trong `docs/` là **hồ sơ xem trước**, không được thay thế hoặc giới thiệu như bản báo cáo PDF chính thức. Không dùng liên kết đến file chưa tồn tại để gửi giảng viên.
 
 ## Trước khi gửi link repo
 
@@ -13,7 +13,7 @@ Bản Word để nhóm chỉnh sửa có thể lưu riêng (hoặc upload kèm k
 2. Kiểm tra chính file PDF trên giao diện GitHub: mở trang bìa, mục lục, Phụ lục A và một vài trang có hình minh chứng.
 3. Từ trang `docs/BAO_CAO_GUI_GIANG_VIEN.md` gắn link tương đối đến PDF sau khi upload. Hiện link chưa được bật để tránh 404.
 4. Rà dữ liệu cá nhân, dữ liệu human annotation có cần bảo mật; **không upload** raw annotation, full story input private hoặc model weights vào repo public.
-5. Khi PR #41 và #42 đã được review/merge, kiểm tra các liên kết README và workflow CI; chỉ sau khi pass mới chốt bản phát hành.
+5. Sau khi PR tài liệu được merge, vẫn phải hoàn tất PDF, chạy release smoke/CI và ghi commit SHA trước khi tuyên bố hồ sơ nộp chính thức đã sẵn sàng.
 
 ## Hồ sơ tóm tắt
 
