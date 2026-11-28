@@ -6,7 +6,7 @@ Comic Generation là đồ án xây dựng hệ thống chuyển một đoạn t
 
 Đóng góp chính là **Story Consistency Validation & Repair**: kiểm tra đầu ra bằng các điều kiện xác định và giới hạn số lần yêu cầu model sinh lại khi có lỗi. Mô tả ngoại hình nhân vật dùng chung được bổ sung vào prompts để hỗ trợ tính nhất quán giữa các cảnh; hiệu quả về ngữ nghĩa và hình ảnh vẫn cần đánh giá riêng.
 
-**Trạng thái đối chiếu `main` ngày 28/11/2026 (kiểm tra mã nguồn và PR, không chạy lại GPU):** CPU mock pipeline và Gradio UI demo đã có trên `main`; Qwen story + CPU mock image có một GPU integration smoke được ghi nhận. Offline Evaluation Harness đã merge qua [PR #33](https://github.com/trannam1084/comic-generation/pull/33); Gradio UI đã merge qua [PR #27](https://github.com/trannam1084/comic-generation/pull/27). [PR #20](https://github.com/trannam1084/comic-generation/pull/20) đã đóng **không merge**, nên không coi dataset/rubric ở PR này là chức năng trên `main`. Chưa nghiệm thu pipeline end-to-end với ảnh diffusion thực.
+**Trạng thái audit ngày 29/11/2026 (source và CPU tests, không chạy lại GPU):** CPU mock pipeline và Gradio UI demo đã có trên `main`; Qwen story + CPU mock image có một GPU integration smoke được ghi nhận. Offline Evaluation Harness đã merge qua [PR #33](https://github.com/trannam1084/comic-generation/pull/33); Gradio UI đã merge qua [PR #27](https://github.com/trannam1084/comic-generation/pull/27). [PR #20](https://github.com/trannam1084/comic-generation/pull/20) đã đóng **không merge**, nên không coi dataset/rubric ở PR này là chức năng trên `main`. [PR #44](https://github.com/trannam1084/comic-generation/pull/44) đã merge phần wiring Qwen + SDXL và ba chế độ UI; chưa nghiệm thu GPU end-to-end với ảnh diffusion thực. **REAL AI INTEGRATION IMPLEMENTED — GPU E2E NOT YET VERIFIED**.
 
 ## 2. Kiến trúc hệ thống
 
@@ -18,7 +18,7 @@ Tóm tắt tiếng Việt độc lập
       → Bounded Repair nếu có hard error và còn budget
   → Shared Storyboard gồm đúng 4 scenes
   → PromptBuilder: base prompt + shared character descriptions + art style
-  → Image Generation: backend mock CPU hiện có trong factory
+  → Image Generation: mock CPU hoặc SDXL CUDA được chọn tường minh
   → ComicRenderer: ảnh + captions tiếng Việt
   → Comic PNG bố cục 2×2
 ```
@@ -34,9 +34,9 @@ Xem [pipeline và adapters](docs/pipeline.md), [configuration](docs/configuratio
 | Shared Storyboard Schema | Pydantic schema cho summary, character catalog và đúng 4 scenes; kiểm tra thứ tự 1–4, IDs và references. |
 | Deterministic Validation | Kiểm tra JSON syntax, Shared Schema và summary khớp chính xác original input; lưu errors và warnings riêng. |
 | Bounded Repair | Hệ thống chỉ yêu cầu mô hình sinh lại Storyboard khi phát hiện lỗi JSON không hợp lệ (`INVALID_JSON`), sai cấu trúc (`SCHEMA_VIOLATION`) hoặc nội dung tóm tắt không khớp với đầu vào (`SUMMARY_MISMATCH`). Số lần sửa được giới hạn, tối đa hai lần đối với cấu hình Qwen mặc định. Quá trình sửa dừng ngay khi Storyboard đạt yêu cầu. |
-| Shared factory và configuration | Hỗ trợ mock story + mock image trên CPU và Qwen story trên CUDA + mock image trên CPU; cấu hình Python trực tiếp hoặc explicit YAML/environment loader. |
+| Shared factory và configuration | Hỗ trợ mock/mock CPU, Qwen CUDA + mock CPU, hoặc Qwen + SDXL trên hai CUDA GPUs riêng; cấu hình Python trực tiếp hoặc explicit YAML/environment loader. |
 | PromptBuilder | Ghép base image prompt với shared visual descriptions và art style, giữ scene alignment. |
-| Image Generation và ComicRenderer | MockImageGenerator tạo ảnh kiểm thử bằng Pillow; renderer ghép bốn panels, captions và comic PNG trong unique output directory. |
+| Image Generation và ComicRenderer | MockImageGenerator tạo ảnh kiểm thử bằng Pillow; SDXL backend sinh ảnh thật khi chọn explicit (GPU E2E chưa verified); renderer ghép bốn panels, captions và comic PNG trong unique output directory. |
 | Semantic Reviewer V1/V2 | Structured LLM review phục vụ offline analysis; verdict không phải ground truth và không kích hoạt automatic acceptance/repair. |
 | Offline Evaluation Harness | Validate frozen plan, paired B0/B1 records, provenance hashes; tính structural/coverage/cost metrics và chuẩn bị human semantic matching. |
 
@@ -55,6 +55,8 @@ Warnings không tự kích hoạt repair. Backend/infrastructure failure đượ
 | Python | Pipeline, configuration, validation, evaluation và scripts. CPU development đã kiểm thử với Python 3.12.3. |
 | Pydantic v2 | Shared Schema và structured validation/repair/evaluation records. |
 | Qwen/Qwen2.5-3B-Instruct | Mô hình ngôn ngữ được sử dụng để sinh Storyboard và tạo lại nội dung khi hệ thống phát hiện lỗi cấu trúc hoặc dữ liệu không hợp lệ. |
+| SDXL / Diffusers | Backend ảnh `Lykon/dreamshaper-xl-v2-turbo`, revision pin; full Qwen + SDXL GPU E2E chưa verified. |
+| Gradio | UI ba chế độ, queue concurrency 1; mặc định local, không share. |
 | Pillow và Noto Sans | Mock images, caption tiếng Việt và ghép comic PNG. Font có sẵn trong repository. |
 | PyYAML | Explicit configuration loader với safe parsing và reject duplicate keys. |
 | pytest | CPU unit/integration tests bằng fixtures và injected doubles. |
@@ -62,7 +64,7 @@ Warnings không tự kích hoạt repair. Backend/infrastructure failure đượ
 
 Các thực nghiệm Qwen nêu dưới đây dùng revision `aa8e72537993ba99e69dfaafa59ed015b17504d1`, FP16, `cuda:0`, batch 1, greedy decoding và `max_new_tokens=1024`. Story prompt là `storyboard-v1.0-baseline-001`; repair prompt là `storyboard-repair-v1.0-deterministic-001`.
 
-Gradio UI demo đã nằm trên `main`, nhưng **không phải giao diện inference AI thật**. `app.py` chỉ khởi chạy được với `--demo` và shared mock pipeline; chạy không có `--demo` sẽ dừng với thông báo chưa cấu hình pipeline thật. SDXL/real diffusion chưa có đường chạy được nghiệm thu trong shared factory. Việc có interface Image Generation hay module SDXL riêng không đồng nghĩa đã có kết quả ảnh diffusion end-to-end.
+Gradio hỗ trợ ba chế độ độc lập: `--demo` dùng fixture và ảnh mock, `--offline` xem PNG có sẵn với provenance/quyền dùng nội bộ, `--real` nhận summary mới qua Qwen và SDXL. Laptop không GPU chạy demo/offline. Chế độ real yêu cầu hai CUDA GPUs riêng, dependencies inference được duyệt và còn chờ GPU E2E; không tự fallback sang mock. Xem [hướng dẫn ba chế độ và GPU acceptance](docs/real_ai_demo.md).
 
 ## 5. Cài đặt môi trường
 
@@ -135,11 +137,23 @@ Cài thêm bộ thư viện UI từ repository root (bao gồm các dependencies
 Windows PowerShell:
 
 ```powershell
-.\\.venv\\Scripts\\python.exe -m pip install -r requirements-ui.txt
-.\\.venv\\Scripts\\python.exe app.py --demo --port 7860
+.\.venv\Scripts\python.exe -m pip install -r requirements-ui.txt
+.\.venv\Scripts\python.exe app.py --demo --port 7860
 ```
 
-Mở địa chỉ local Gradio hiển thị trong terminal (mặc định `http://127.0.0.1:7860`). UI có ví dụ tóm tắt lấy từ `examples/storyboard.json`, gallery 4 cảnh, ảnh 2×2, file PNG tải xuống, Storyboard JSON, image prompts, và thông tin lần chạy. Đầu ra lưu dưới `outputs/demo_ui/comic-<unique>/`. **Chế độ này chỉ hỗ trợ đúng tóm tắt fixture và ảnh mock; không sinh truyện tự do hoặc ảnh diffusion.** UI hiển thị một trạng thái đang chạy rồi kết quả; không cam kết streaming từng panel. Không chạy `python app.py` mà thiếu `--demo`.
+Mở địa chỉ local Gradio hiển thị trong terminal (mặc định `http://127.0.0.1:7860`). UI có ví dụ tóm tắt lấy từ `examples/storyboard.json`, gallery 4 cảnh, ảnh 2×2, file PNG tải xuống, Storyboard JSON, image prompts, và thông tin lần chạy. Đầu ra lưu dưới `outputs/demo_ui/comic-<unique>/`. **Chế độ này chỉ hỗ trợ đúng tóm tắt fixture và ảnh mock; không sinh truyện tự do hoặc ảnh diffusion.** UI hiển thị một trạng thái đang chạy rồi kết quả; không cam kết streaming từng panel. Phải chọn một trong ba mode; không có mode ngầm định.
+
+### Offline preview và Real AI Generation
+
+```bash
+# CPU: cần PNG SDXL có sẵn và provenance.json được người bàn giao xác nhận.
+.venv/bin/python app.py --offline --offline-dir outputs/offline_previews
+
+# Chỉ sau khi được duyệt GPU run; không chạy trên laptop CPU.
+.venv/bin/python app.py --real --story-device cuda:0 --image-device cuda:1
+```
+
+Offline không inference, không có artifacts hợp lệ thì báo lỗi. Real dùng Qwen trên GPU 0 và SDXL trên GPU 1, nhận summary mới; mặc định lazy-load, không tự tải weights khi import/build. Đầu ra PNG nằm tại `outputs/real_ui/comic-<unique>/`. Không hỗ trợ cùng một GPU cho hai models. Mở địa chỉ Gradio trong môi trường thực thi để xem bốn ảnh, Storyboard, prompts và tải comic. Localhost Kaggle không truy cập trực tiếp từ laptop; tùy chọn tunnel có authentication và các bước cần duyệt được mô tả trong [real_ai_demo.md](docs/real_ai_demo.md). Không tự mở share/public endpoint.
 
 ### Kiểm thử CPU
 
@@ -214,7 +228,7 @@ Official dataset/split/rubric ở PR #20 chưa được nghiệm thu. Chưa có 
 src/
   story_generator/      # Story backends, prompts và Bounded Repair
   storyboard/           # Shared Schema, deterministic/semantic validators, compat
-  image_generator/      # PromptBuilder, image interfaces và mock backend
+  image_generator/      # PromptBuilder, mock và SDXL backend
   comic_renderer/       # Captions và ghép comic PNG
   offline_evaluation/   # TV1 offline structural/cost/semantic matching preparation
   evaluation/           # Khu vực evaluation của TV3
@@ -232,7 +246,7 @@ docs/                  # Tài liệu kỹ thuật theo từng task
 data/                  # Khu vực dữ liệu; official dataset còn chờ review
 ```
 
-`app.py` hiện có Gradio **mock demo entry point** (`python app.py --demo`) trên `main`; chưa có UI production để chọn Qwen/real image backend. Các notebooks thực nghiệm local và ZIP artifacts không mặc nhiên là files đã phát hành trong repository.
+`app.py` có ba entry points `--demo`, `--offline`, `--real`; real mode experimental, chưa GPU E2E verified. Các notebooks thực nghiệm local và ZIP artifacts không mặc nhiên là files đã phát hành trong repository.
 
 ## 10. Phân công nhóm
 
@@ -248,11 +262,11 @@ Ownership và phối hợp review được mô tả trong [CONTRIBUTING.md](CONT
 
 - B0/B1 mới được so sánh trên 12 development inputs; integration smoke chỉ gồm một input. Chưa đủ bằng chứng để kết luận khả năng tổng quát hóa.
 - Structurally accepted vẫn có thể sai ngữ nghĩa. Semantic Reviewer V1/V2 giữ cho offline analysis, không dùng làm production hard gate hoặc automatic repair trigger.
-- Mock images không phản ánh khả năng minh họa hoặc character consistency của model ảnh. Chưa nghiệm thu SDXL/real diffusion trong shared factory.
-- Official dataset, human gold, rubric và matching policy còn cần TV1/TV3 sign-off. PR #20 đã đóng không merge; Gradio UI PR #27 đã merge nhưng chỉ chạy mock demo.
+- Mock images không phản ánh khả năng minh họa hoặc character consistency của model ảnh. SDXL đã được nối vào shared factory, nhưng chưa có GPU E2E verification Qwen + SDXL + Gradio.
+- Official dataset, human gold, rubric và matching policy còn cần TV1/TV3 sign-off. PR #20 đã đóng không merge; Gradio UI PR #27 và real wiring PR #44 đã merge; PR #41 còn draft/open tại audit.
 - Chưa xác nhận toàn bộ main trên Windows 11; môi trường GPU và dependency versions có thể khác giữa các Kaggle sessions.
 - Chưa có automatic GPU offloading manager hoặc đánh giá đầy đủ tài nguyên khi kết hợp Qwen với real image backend.
-- README chỉ đối chiếu mã nguồn/PR hiện tại; số liệu benchmark được giữ nguyên như bằng chứng lịch sử, **không phải kết quả tái chạy ngày 28/11/2026**.
+- README chỉ đối chiếu mã nguồn/PR hiện tại; số liệu benchmark được giữ nguyên như bằng chứng lịch sử, **không phải kết quả tái chạy ngày 29/11/2026**.
 
 ## 12. Tài liệu tham khảo và quyền sử dụng
 
@@ -262,7 +276,3 @@ Ownership và phối hợp review được mô tả trong [CONTRIBUTING.md](CONT
 - Thực nghiệm và tái lập: [Kaggle workflow](docs/kaggle_workflow.md), [offline evaluation](docs/evaluation_workflow.md).
 
 Mã nguồn repository sử dụng [MIT License](LICENSE). Model, dataset, tài liệu tham khảo và font có điều kiện sử dụng riêng; xem [font provenance](assets/fonts/PROVENANCE.md) và [font license](assets/fonts/OFL.txt). MIT của repository không thay thế quyền sử dụng các tài sản bên ngoài. Legacy scripts được giữ ngoài pipeline; không phân phối chúng hoặc dữ liệu chưa được xác minh quyền sử dụng.
-
-## 13. Chế độ AI thật đang thử nghiệm (nhánh tính năng)
-
-Ngoài `python app.py --demo` (CPU mock/fixture), có `python app.py --offline --offline-dir outputs/offline_previews` để **xem/tải file PNG SDXL đã tạo trước** trên máy không GPU (cần tự sao chép artifacts hợp lệ vào thư mục con `<story_id>/comic.png`; không tự sinh ảnh). Mã nguồn có thêm `python app.py --real --story-device cuda:0 --image-device cuda:1` để nối Qwen với SDXL và Gradio. **Yêu cầu hai GPU CUDA riêng, thư viện inference tùy chọn và nghiệm thu end-to-end; chưa phải bản phát hành đã chạy GPU thành công**. Không dùng lệnh này trên laptop chỉ có CPU. Xem [Hướng dẫn thực nghiệm AI thật](docs/real_ai_demo.md) để cài dependencies, xác minh GPU, chạy và lưu bằng chứng. Không gọi demo mock là sinh ảnh AI thật.

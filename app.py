@@ -12,7 +12,10 @@ Chế độ demo dùng pipeline dùng chung của nhóm (src.factory.build_pipel
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -23,6 +26,8 @@ from src.configuration import PipelineConfig
 from src.factory import build_pipeline
 from src.pipeline import ComicPipeline, ComicResult, PipelineContractError
 from src.pipeline_adapters import StoryStageError
+from src.image_generator.image_generator import validate_scene_prompts
+from src.storyboard.schema import Storyboard
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +115,7 @@ def _describe(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {safe}" if safe else type(exc).__name__
 
 
-def _validate_result(result: object) -> None:
+def _validate_result(result: object, *, expected_image_backend: str | None = None) -> None:
     """Kiểm tra tối thiểu trước khi báo thành công. Thông báo lỗi không chứa đường dẫn."""
     comic_path = getattr(result, "comic_path", None)
     try:
@@ -120,6 +125,15 @@ def _validate_result(result: object) -> None:
         usable = False
     if not usable:
         raise _InvalidResult("comic_path không tồn tại hoặc là file rỗng")
+    if not isinstance(result, ComicResult) or path.is_symlink():
+        raise _InvalidResult("Kết quả không đọc được: cần ComicResult và comic PNG hợp lệ")
+    from PIL import Image
+
+    with Image.open(path) as comic:
+        if comic.format != "PNG":
+            raise _InvalidResult("Comic phải là PNG")
+        comic.verify()
+    Storyboard.model_validate(result.storyboard)
 
     for name in ("images", "prompts"):
         items = getattr(result, name, None)
@@ -130,6 +144,15 @@ def _validate_result(result: object) -> None:
     scenes = getattr(getattr(result, "storyboard", None), "scenes", None)
     if not isinstance(scenes, (list, tuple)) or len(scenes) != EXPECTED_PANELS:
         raise _InvalidResult(f"storyboard cần đúng {EXPECTED_PANELS} cảnh")
+    validate_scene_prompts(result.prompts)
+    if [image.scene_index for image in result.images] != [1, 2, 3, 4]:
+        raise _InvalidResult("Thứ tự ảnh phải là 1–4")
+    if any(not isinstance(image.image, Image.Image) for image in result.images):
+        raise _InvalidResult("Mọi ảnh phải là Pillow image")
+    if expected_image_backend is not None and any(
+        image.backend != expected_image_backend for image in result.images
+    ):
+        raise _InvalidResult("Image backend không khớp chế độ đã chọn; không fallback")
 
 
 def _format_result(result: ComicResult, elapsed_sec: float) -> UIOutput:
@@ -141,8 +164,10 @@ def _format_result(result: ComicResult, elapsed_sec: float) -> UIOutput:
         generated = images_by_index[scene.index]
         gallery.append((generated.image, f"Cảnh {scene.index}: {scene.caption_vi}"))
         info_lines.append(
-            f"Cảnh {scene.index}: backend={generated.backend}, seed={generated.seed}, "
-            f"thời gian={generated.elapsed_sec:.2f}s, params={generated.params}"
+            f"Cảnh {scene.index}: backend={sanitize_message(generated.backend)}, seed={generated.seed}, "
+            f"thời gian={generated.elapsed_sec:.2f}s, "
+            f"model={sanitize_message(generated.params.get('repo_id', 'not_available'))}, "
+            f"revision={sanitize_message(generated.params.get('revision', 'not_available'))}"
         )
     info_lines.append(f"Tổng thời gian toàn pipeline: {elapsed_sec:.2f}s")
 
@@ -161,7 +186,7 @@ def _format_result(result: ComicResult, elapsed_sec: float) -> UIOutput:
     )
 
 
-def run_generation(pipeline: PipelineLike, summary: object) -> UIOutput:
+def run_generation(pipeline: PipelineLike, summary: object, *, expected_image_backend: str | None = None) -> UIOutput:
     """Gọi pipeline và định dạng kết quả. Lỗi được báo rõ nhưng đã lọc, không thay bằng ảnh giả."""
     if not isinstance(summary, str) or not summary.strip():
         return _error("Vui lòng nhập tóm tắt truyện trước khi tạo.")
@@ -190,7 +215,9 @@ def run_generation(pipeline: PipelineLike, summary: object) -> UIOutput:
 
     elapsed = time.perf_counter() - start
     try:
-        _validate_result(result)
+        _validate_result(result, expected_image_backend=expected_image_backend)
+        if result.storyboard.summary != summary:
+            raise _InvalidResult("Summary không khớp input gốc")
         return _format_result(result, elapsed)
     except _InvalidResult as exc:
         logger.error("Kết quả pipeline không đạt kiểm tra tối thiểu: %s", sanitize_message(exc))
@@ -230,7 +257,9 @@ def create_demo(pipeline: PipelineLike, *, demo_mode: bool):
         if is_demo:
             gr.Markdown(DEMO_BANNER)
         else:
-            gr.Markdown("**AI thật (GPU):** Qwen sinh Storyboard, SDXL vẽ 4 ảnh. Không sử dụng mock khi model gặp lỗi.")
+            gr.Markdown("**Chế độ REAL (experimental):** Qwen sinh Storyboard, SDXL vẽ 4 ảnh. "
+                        "Không fallback khi model gặp lỗi. Structural Validation không xác nhận đúng ngữ nghĩa. "
+                        "GPU E2E của bản tích hợp này chưa được nghiệm thu.")
         summary_box = gr.Textbox(
             label="Tóm tắt truyện (tiếng Việt)",
             lines=5,
@@ -255,7 +284,7 @@ def create_demo(pipeline: PipelineLike, *, demo_mode: bool):
 
         def on_click(summary: str):
             yield status_prefix + BUSY_MESSAGE, [], None, None, "", "", ""
-            out = run_generation(pipeline, summary)
+            out = run_generation(pipeline, summary, expected_image_backend="mock" if is_demo else "sdxl")
             yield (
                 status_prefix + out.status,
                 out.gallery,
@@ -263,7 +292,9 @@ def create_demo(pipeline: PipelineLike, *, demo_mode: bool):
                 out.comic_path,
                 out.storyboard_json,
                 out.prompts_text,
-                out.run_info,
+                ("Chế độ: MOCK; story=mock; image=mock\n" if is_demo else
+                 "Chế độ: REAL; story=qwen; image=sdxl\n"
+                 "Qwen/Qwen2.5-3B-Instruct @ aa8e72537993ba99e69dfaafa59ed015b17504d1\n") + out.run_info,
             )
 
         run_button.click(on_click, inputs=summary_box, outputs=outputs, concurrency_limit=1)
@@ -299,6 +330,9 @@ def build_real_pipeline(*, story_device: str = "cuda:0", image_device: str = "cu
 
 def validate_real_runtime(story_device: str, image_device: str) -> None:
     """Kiểm tra có đủ hai GPU trước khi mở UI; không tải weights hoặc chạy inference."""
+    # Validate syntax and distinct physical indices before importing GPU packages.
+    PipelineConfig(story_backend="qwen", image_backend="sdxl",
+                   story_device=story_device, image_device=image_device)
     try:
         import torch
     except ImportError as exc:
@@ -312,7 +346,45 @@ def validate_real_runtime(story_device: str, image_device: str) -> None:
         raise RuntimeError("Không đủ GPU CUDA cho Qwen và SDXL trên hai GPU tách biệt.")
 
 
-def discover_offline_comics(root: Path) -> dict[str, Path]:
+def validate_offline_provenance(candidate: Path) -> dict[str, str]:
+    """Kiểm tra receipt do người bàn giao cung cấp; không tự xác nhận license/AI origin."""
+    from pydantic import BaseModel, ConfigDict, Field
+    from typing import Literal
+
+    class Provenance(BaseModel):
+        model_config = ConfigDict(strict=True, extra="forbid")
+        schema_version: Literal["1"]
+        image_backend: Literal["sdxl"]
+        model_id: str = Field(min_length=1)
+        model_revision: str = Field(pattern=r"^[0-9a-f]{40}$")
+        source_commit: str = Field(pattern=r"^[0-9a-f]{40}$")
+        source_run_id: str = Field(min_length=1)
+        comic_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+        usage_permission: Literal["approved_internal_use"]
+        approved_by: str = Field(min_length=1)
+
+    receipt = candidate.with_name("provenance.json")
+    try:
+        if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_size > 16384:
+            raise ValueError("Missing/unsafe provenance")
+        def unique_pairs(pairs):
+            data = {}
+            for key, value in pairs:
+                if key in data:
+                    raise ValueError("Duplicate provenance key")
+                data[key] = value
+            return data
+        data = Provenance.model_validate(json.loads(receipt.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs))
+        if any(not value.strip() for value in data.model_dump().values()):
+            raise ValueError("Blank provenance")
+        if hashlib.sha256(candidate.read_bytes()).hexdigest() != data.comic_sha256:
+            raise ValueError("Checksum mismatch")
+    except Exception:
+        raise ValueError("Comic offline cần provenance.json hợp lệ, SHA-256 khớp và xác nhận quyền dùng nội bộ của người bàn giao.") from None
+    return data.model_dump()
+
+
+def discover_offline_comics(root: Path, *, require_provenance: bool = False) -> dict[str, Path]:
     """Chỉ nhận các comic.png thực có trong thư mục con, không tạo ảnh thay thế."""
     from PIL import Image, UnidentifiedImageError
 
@@ -330,6 +402,8 @@ def discover_offline_comics(root: Path) -> dict[str, Path]:
                 im.verify()
         except (OSError, UnidentifiedImageError) as exc:
             raise ValueError("Phát hiện comic.png hỏng; hãy kiểm tra artifacts đã sao chép.") from exc
+        if require_provenance:
+            validate_offline_provenance(candidate)
         previews[candidate.parent.name] = candidate.resolve()
     if not previews:
         raise ValueError("Chưa có comic.png hợp lệ trong các thư mục truyện offline.")
@@ -340,19 +414,27 @@ def create_offline_viewer(previews: dict[str, Path]):
     """Hiển thị file ảnh đã sinh từ trước; không gọi pipeline.generate hay AI."""
     import gradio as gr
 
+    if not previews:
+        raise ValueError("Chưa có comic offline được duyệt.")
+    for path in previews.values():
+        validate_offline_provenance(path)
     names = list(previews)
     first = names[0]
 
     def choose(name: str):
         if name not in previews:
             raise ValueError("Truyện được chọn không tồn tại.")
+        path_value = previews[name]
+        if path_value.is_symlink() or path_value.parent.is_symlink():
+            raise ValueError("Đường dẫn offline đã thay đổi.")
+        validate_offline_provenance(path_value)
         path = str(previews[name])
         return path, path
 
     with gr.Blocks(title="Comic Generation — Ảnh có sẵn (OFFLINE)") as demo:
         gr.Markdown("# Xem truyện SDXL đã tạo trước (OFFLINE)\n"
                     "**Đây là các PNG có sẵn, KHÔNG phải AI đang sinh ảnh.** "
-                    "Nguồn ảnh và thông số chạy GPU phải được trình bày riêng.")
+                    "Nguồn SDXL và quyền dùng nội bộ theo receipt của người bàn giao; checksum không chứng minh chất lượng hay quyền pháp lý.")
         selected = gr.Dropdown(choices=names, value=first, label="Truyện đã chuẩn bị")
         comic = gr.Image(value=str(previews[first]), label="Comic PNG (có sẵn)", type="filepath")
         file = gr.File(value=str(previews[first]), label="Tải comic PNG (có sẵn)")
@@ -360,9 +442,16 @@ def create_offline_viewer(previews: dict[str, Path]):
     return demo
 
 
-def launch_kwargs(port: int, output_root: Path) -> dict[str, Any]:
+def launch_kwargs(port: int, output_root: Path, *, share: bool = False,
+                  auth: tuple[str, str] | None = None) -> dict[str, Any]:
     """Tham số launch của chế độ demo: chỉ cho phép phục vụ file trong thư mục output của demo."""
-    return {"server_port": port, "allowed_paths": [str(Path(output_root).resolve())]}
+    if share and (auth is None or not all(isinstance(v, str) and v.strip() for v in auth)):
+        raise ValueError("Remote share cần authentication explicit; không mở public UI không mật khẩu.")
+    kwargs = {"server_port": port, "server_name": "127.0.0.1",
+              "allowed_paths": [str(Path(output_root).resolve())], "share": share}
+    if auth is not None:
+        kwargs["auth"] = auth
+    return kwargs
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -375,7 +464,15 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--image-device", default="cuda:1", help="SDXL GPU cho --real, mặc định cuda:1")
     parser.add_argument("--port", type=int, default=7860)
     parser.add_argument("--offline-dir", type=Path, default=OFFLINE_PREVIEW_DIR)
+    parser.add_argument("--share", action="store_true", help="opt-in Gradio tunnel có mật khẩu; chỉ khi nền tảng cho phép")
     args = parser.parse_args(argv)
+    auth = None
+    if args.share:
+        user, password = os.environ.get("COMIC_UI_USER", ""), os.environ.get("COMIC_UI_PASSWORD", "")
+        if not user.strip() or not password.strip():
+            raise SystemExit("--share cần COMIC_UI_USER và COMIC_UI_PASSWORD qua môi trường/Secrets; không đưa mật khẩu vào CLI.")
+        auth = (user, password)
+    remote_options = {"share": True, "auth": auth} if args.share else {}
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if not args.demo and not args.real and not args.offline:
@@ -383,10 +480,10 @@ def main(argv: list[str] | None = None) -> None:
     if args.offline:
         try:
             previews = discover_offline_comics(args.offline_dir)
+            viewer = create_offline_viewer(previews)
         except ValueError as exc:
-            raise SystemExit(str(exc)) from None
-        viewer = create_offline_viewer(previews)
-        viewer.launch(**launch_kwargs(args.port, args.offline_dir))
+            raise SystemExit(sanitize_message(exc)) from None
+        viewer.launch(**launch_kwargs(args.port, args.offline_dir, **remote_options))
         return
 
     if args.real:
@@ -394,12 +491,15 @@ def main(argv: list[str] | None = None) -> None:
         pipeline, config = build_real_pipeline(
             story_device=args.story_device, image_device=args.image_device
         )
-        validate_real_runtime(config.resolved_story_device, config.resolved_image_device)
+        try:
+            validate_real_runtime(config.resolved_story_device, config.resolved_image_device)
+        except (ValueError, RuntimeError) as exc:
+            raise SystemExit(sanitize_message(exc)) from None
     else:
         pipeline, config = build_demo_pipeline()
     demo = create_demo(pipeline, demo_mode=args.demo)
     Path(config.output_root).mkdir(parents=True, exist_ok=True)
-    demo.launch(**launch_kwargs(args.port, config.output_root))
+    demo.launch(**launch_kwargs(args.port, config.output_root, **remote_options))
 
 
 if __name__ == "__main__":
