@@ -109,13 +109,18 @@ def _load_pipeline(config: SDXLConfig) -> Any:
         raise ImageGenerationError(
             "CUDA không khả dụng. Backend SDXL không chạy trên CPU và không fallback sang mock."
         )
+    device_index = int(config.device.split(":")[1]) if ":" in config.device else 0
+    if device_index >= torch.cuda.device_count():
+        raise ImageGenerationError("Thiết bị SDXL CUDA không tồn tại; không tải weights hoặc fallback.")
     local_dir = snapshot_download(
         config.repo_id,
         revision=config.revision,
         allow_patterns=list(ALLOW_PATTERNS),
         cache_dir=str(config.cache_dir) if config.cache_dir is not None else None,
     )
-    pipeline = AutoPipelineForText2Image.from_pretrained(local_dir, dtype=torch.float16, variant="fp16")
+    pipeline = AutoPipelineForText2Image.from_pretrained(
+        local_dir, dtype=torch.float16, variant="fp16", use_safetensors=True, local_files_only=True
+    )
     pipeline.scheduler = DPMSolverMultistepScheduler.from_config(pipeline.scheduler.config)
     pipeline.set_progress_bar_config(disable=True)
     return pipeline.to(config.device)
@@ -210,6 +215,15 @@ class SDXLImageGenerator(BaseImageGenerator):
     def generate(self, prompt: ScenePrompt, seed: int) -> GeneratedImage:
         if not isinstance(prompt, ScenePrompt):
             raise ValueError("prompt phải là ScenePrompt")
+        if (type(prompt.scene_index) is not int or prompt.scene_index not in (1, 2, 3, 4)
+                or not isinstance(prompt.prompt, str) or not prompt.prompt.strip()
+                or not isinstance(prompt.negative_prompt, str)):
+            raise ValueError("ScenePrompt index/text không hợp lệ; chưa load model.")
+        try:
+            prompt.prompt.encode("utf-8")
+            prompt.negative_prompt.encode("utf-8")
+        except UnicodeError:
+            raise ValueError("ScenePrompt cần UTF-8 transport hợp lệ; không sửa prompt.") from None
         if not _is_int(seed) or seed < 0:
             raise ValueError(f"seed phải là số nguyên >= 0, nhận {seed!r}")
 

@@ -59,7 +59,7 @@ class PipelineConfig:
         elif re.fullmatch(r'cuda:[0-9]+', self.resolved_image_device) is None:
             raise ValueError('SDXL cần explicit image_device dạng cuda:N.')
         if (self.story_backend == 'qwen' and self.image_backend == 'sdxl'
-                and story == self.resolved_image_device):
+                and int(story.split(':')[1]) == int(self.resolved_image_device.split(':')[1])):
             raise ValueError('Qwen + SDXL cần hai GPU khác nhau; không chạy chung GPU khi chưa có offloading.')
         if self.max_retries is None:
             object.__setattr__(self, 'max_retries', 2 if self.story_backend == 'qwen' else 0)

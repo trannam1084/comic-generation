@@ -1,6 +1,6 @@
-# Planned CPU dependencies for schema, rendering, YAML and tests.
-# Versions are not pinned; the full development environment is not verified.
-# No complete mock pipeline; see docs/environment.md.
+# Base CPU dependencies for schema, rendering, YAML and tests.
+# Versions are not pinned; see docs/environment.md for tested versions.
+# CPU mock pipeline is available; optional UI/inference groups are separate.
 pydantic>=2,<3
 Pillow
 PyYAML

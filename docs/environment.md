@@ -118,3 +118,15 @@ Default CLI `.venv/bin/python scripts/run_pipeline.py` vẫn chỉ CPU mock, t�
 Private SafeLoader-derived loader reject duplicate mapping keys/sections trước dict construction ở mọi level; so sánh constructed keys, reject non-hashable keys và merge keys. Không sửa global PyYAML state hoặc cho unsafe object constructors. Aliases không bypass mapping checks; intentional overrides giữa defaults/YAML/environment/explicit layers vẫn hợp lệ, không implicit .env loading.
 
 Actual PyYAML6.0.3:178targeted tests PASS,877full CPU tests PASS,0skipped/failed/errors; pip check PASS.30regression cases mới và hai original P1 probes xác nhận duplicate YAML bị reject. Default mock CLI vẫn chạy CPU với actual PNG1060×1320. Không chạy real Qwen factory inference/GPU hoặc thay frozen prompts/controller semantics.
+
+## Audit CPU/UI và optional real wiring, 29/11/2026
+
+Project .venv hiện có Python 3.12, Gradio 6.32.0, Pillow 13.0.0, Pydantic 2.14.3, PyYAML 6.0.3. Không cài/nâng/hạ packages trong audit này. Torch, Transformers, Diffusers và Accelerate không có trong .venv CPU; real GPU dependency compatibility chưa được xác nhận trên môi trường này. Các phiên bản ở mục 1–8 là ghi chép lịch sử, không phải lockfile dùng chung.
+
+`requirements.txt` là base CPU, `requirements-ui.txt` thêm Gradio, `requirements-test.txt` phục vụ full CPU suite. `requirements-image.txt` bao gồm nhóm LLM cộng Diffusers/Accelerate và không phải lockfile. Không cài toàn bộ GPU stack vào laptop chỉ để demo.
+
+- `python app.py --demo`: CPU fixture + mock images, không weights.
+- `python app.py --offline`: CPU PNG có sẵn và provenance receipt, không inference.
+- `python app.py --real --story-device cuda:0 --image-device cuda:1`: hai GPUs, explicit selection, lazy model loading. Không được coi CPU tests là GPU E2E evidence.
+
+Chạy `python -m pip check` trước khi thử môi trường GPU; không tự đổi package versions khi mismatch. Model IDs/revisions, deployment và kế hoạch xin duyệt ở [real_ai_demo.md](real_ai_demo.md). Gradio share mặc định tắt; nếu platform cho phép, chỉ opt-in với authentication từ Secrets và không đưa private data lên tunnel.

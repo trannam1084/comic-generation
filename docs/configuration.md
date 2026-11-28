@@ -7,8 +7,10 @@ Nguồn cấu hình `src/configuration.py`; `src/factory.py` re-export `Pipeline
 | Story backend | Story device | Image backend/device | Trạng thái |
 |---|---|---|---|
 | mock | cpu | mock/cpu | CPU mock PNG đã chạy thực tế |
-| qwen | explicit cuda:N | mock/cpu | Factory wiring đã kiểm thử bằng CPU injected doubles; chưa chạy real factory inference |
-| Bất kỳ | Bất kỳ | sdxl/API/khác | Raise unsupported configuration, không downgrade |
+| qwen | explicit cuda:N | mock/cpu | Có historical real Qwen + mock-image factory smoke; không phải full diffusion E2E |
+| mock | cpu | sdxl/explicit cuda:N | Supported wiring; cần real SDXL runtime, không phải CPU demo |
+| qwen | explicit cuda:N | sdxl/explicit cuda:M, N khác M | Wiring + CPU doubles; GPU E2E NOT VERIFIED |
+| Bất kỳ | Bất kỳ | API/khác | Unsupported, không downgrade |
 
 `PipelineConfig()` vẫn mock/mock/cpu, output root `<repository>/outputs`, seed42 và retry0. Mock chỉ hỗ trợ exact summary trong fixture; không tự sinh truyện mới. Real Qwen chỉ được chọn rõ ràng bằng story_backend và supported CUDA device; không tự chuyển cpu thành cuda:0.
 
@@ -33,7 +35,7 @@ pipeline = build_pipeline(config)
 | Field | Built-in default/quy tắc |
 |---|---|
 | story_backend | mock; chỉ mock/qwen, case-sensitive |
-| image_backend | mock; concrete real backend TV2 chưa được tích hợp |
+| image_backend | mock; hỗ trợ mock hoặc sdxl |
 | device | Optional legacy alias cho cả hai stages; không trộn với split fields |
 | story_device / image_device | Optional selectors; omitted resolve cpu, không tự chọn GPU |
 | output_dir | outputs; nonblank str/Path, không NUL/lone surrogate |
@@ -58,7 +60,7 @@ Relative output/cache/YAML paths đều resolve từ repository root, không t�
 
 Giữ injection points `initial_backend`, `repair_backend`, `story_stage`, `prompt_stage`, `image_backend`, `renderer_backend`. Trong mock mode, các explicit dependencies override default constructors như Task07B; caller phải hiểu đây là injected implementation, không phải chứng cứ default mock có chức năng tương ứng.
 
-Trong selected **qwen mode**, reject story_stage/initial_backend/repair_backend overrides để không silently thay selected real backend bằng mock/scripted alternative hoặc bỏ retry config. Test seam riêng `qwen_loader=...` dùng exact loader API của Qwen backend, nhận model_id/revision/device/cache_dir, trả tokenizer/model/runtime doubles. Đây không phải fake production Qwen backend. Prompt/image/renderer injection vẫn dùng được; qwen_loader trong mock mode hoặc non-callable loader bị reject. StoryStage override không kết hợp với nonzero retry config.
+Trong selected **qwen mode**, reject story_stage/initial_backend/repair_backend overrides để không silently thay selected real backend bằng mock/scripted alternative hoặc bỏ retry config. Test seam riêng `qwen_loader=...` dùng exact loader API của Qwen backend, nhận model_id/revision/device/cache_dir, trả tokenizer/model/runtime doubles. Đây không phải fake production Qwen backend. Prompt/image/renderer injection vẫn dùng được; selected sdxl chỉ nhận SDXLImageGenerator trên đúng image_device, không cho mock override; qwen_loader trong mock mode hoặc non-callable loader bị reject. StoryStage override không kết hợp với nonzero retry config.
 
 ## Shared runtime và frozen configuration
 
@@ -143,3 +145,9 @@ CLI mặc định không đổi, vẫn mock; real mode chọn explicit Python co
 TV2 có thể build rồi inject pipeline vào UI để gọi generate(summary), lấy comic_path và xử lý StoryStageError; không sửa UI trong task này. TV2 cần bàn giao concrete image backend/generate_all contract, device/seed semantics, resource requirements và failure policy trước real image factory wiring. Hiện ImageStageAdapter giữ generate_all + seed semantics đã có.
 
 Mỗi lần build Qwen pipeline tạo backend riêng; không global runtime cache giữa nhiều pipelines, không thread-safety claim. Tái sử dụng một pipeline theo luồng tuần tự để tránh load nhiều model. Chưa có public unload/offload manager; bỏ pipeline/backend references và GPU cleanup phải do caller quản lý trong phiên được phê duyệt. Không tự phân phối nhiều GPU hoặc chứng minh đủ VRAM khi chạy đồng thời story và diffusion. CPU doubles chỉ xác nhận wiring/software contracts, không chứng minh GPU factory inference hoặc semantic quality.
+
+## Audit tích hợp real, 29/11/2026
+
+PR #44 đã nối SDXL vào shared factory. Qwen + SDXL cần hai GPU khác nhau theo **physical index**; `cuda:0`/`cuda:00` cũng bị reject. Factory build vẫn lazy, không import GPU stack hay kiểm tra hardware; CLI real startup guard kiểm tra CUDA/device count trước mở UI. SDXL loader cũng kiểm tra selected device trước download. Cấu hình một GPU cho cả hai chưa được hỗ trợ, không auto offload.
+
+Xem [ba chế độ và GPU approval gates](real_ai_demo.md). Story/Repair prompts và acceptance policy không thay đổi; CPU injected runtimes không phải bằng chứng real Qwen+SDXL inference.
