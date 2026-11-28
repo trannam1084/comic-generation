@@ -41,10 +41,11 @@ def test_sdxl_factory_is_lazy_and_keeps_mock_default(monkeypatch, tmp_path):
         return original(self, config, **kwargs)
 
     monkeypatch.setattr(SDXLImageGenerator, "__init__", spy)
+    already_loaded = "diffusers" in sys.modules
     build_pipeline(PipelineConfig(image_backend="sdxl", image_device="cuda:0",
                                   output_dir=tmp_path))
     assert len(calls) == 1 and calls[0].device == "cuda:0"
-    assert not any(name in sys.modules for name in ("diffusers",))
+    assert ("diffusers" in sys.modules) == already_loaded
 
 
 def test_app_real_pipeline_uses_explicit_config(monkeypatch):
