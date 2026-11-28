@@ -104,3 +104,41 @@ def test_real_cli_does_not_run_inference_during_setup(monkeypatch, tmp_path):
 def test_real_and_demo_are_mutually_exclusive():
     with pytest.raises(SystemExit):
         app.main(["--real", "--demo"])
+
+
+def test_offline_preview_needs_real_png_files(tmp_path):
+    with pytest.raises(ValueError, match="Chưa có comic.png"):
+        app.discover_offline_comics(tmp_path)
+
+
+def test_offline_preview_accepts_existing_png_and_skips_symlinks(tmp_path):
+    from PIL import Image
+
+    album = tmp_path / "story_013"
+    album.mkdir()
+    file = album / "comic.png"
+    Image.new("RGB", (128, 128), "white").save(file)
+    previews = app.discover_offline_comics(tmp_path)
+    assert previews == {"story_013": file.resolve()}
+    with pytest.raises(ValueError):
+        app.discover_offline_comics(tmp_path / "missing")
+
+
+def test_offline_cli_never_builds_or_calls_pipeline(monkeypatch, tmp_path):
+    from PIL import Image
+
+    folder = tmp_path / "story_027"
+    folder.mkdir()
+    Image.new("RGB", (64, 64), "white").save(folder / "comic.png")
+    output = []
+
+    class FakeDemo:
+        def launch(self, **kwargs):
+            output.append(kwargs)
+
+    monkeypatch.setattr(app, "build_pipeline", lambda *a, **kw: pytest.fail("unexpected pipeline"))
+    monkeypatch.setattr(app, "create_offline_viewer", lambda previews: FakeDemo())
+    app.main(["--offline", "--offline-dir", str(tmp_path), "--port", "7892"])
+    assert len(output) == 1
+    assert output[0]["server_port"] == 7892
+    assert output[0]["allowed_paths"] == [str(tmp_path.resolve())]
