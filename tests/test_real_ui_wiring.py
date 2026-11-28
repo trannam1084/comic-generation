@@ -1,0 +1,105 @@
+"""CPU-only contract tests for optional Qwen+SDXL UI/factory wiring.
+
+No model weights, CUDA kernels, or network calls.
+"""
+from types import SimpleNamespace
+import sys
+
+import pytest
+
+import app
+from src.configuration import PipelineConfig
+from src.factory import build_pipeline
+from src.image_generator.sdxl_generator import SDXLImageGenerator
+
+
+def test_sdxl_requires_explicit_cuda_image_device():
+    with pytest.raises(ValueError, match="explicit image_device"):
+        PipelineConfig(image_backend="sdxl")
+    with pytest.raises(ValueError, match="explicit image_device"):
+        PipelineConfig(image_backend="sdxl", image_device="cuda")
+    cfg = PipelineConfig(image_backend="sdxl", image_device="cuda:0")
+    assert cfg.resolved_image_device == "cuda:0"
+
+
+def test_two_real_backends_require_distinct_gpus():
+    with pytest.raises(ValueError, match="hai GPU"):
+        PipelineConfig(story_backend="qwen", story_device="cuda:0",
+                       image_backend="sdxl", image_device="cuda:0")
+    cfg = PipelineConfig(story_backend="qwen", story_device="cuda:0",
+                         image_backend="sdxl", image_device="cuda:1")
+    assert cfg.max_retries == 2
+
+
+def test_sdxl_factory_is_lazy_and_keeps_mock_default(monkeypatch, tmp_path):
+    assert PipelineConfig().image_backend == "mock"
+    calls = []
+    original = SDXLImageGenerator.__init__
+
+    def spy(self, config=None, **kwargs):
+        calls.append(config)
+        return original(self, config, **kwargs)
+
+    monkeypatch.setattr(SDXLImageGenerator, "__init__", spy)
+    build_pipeline(PipelineConfig(image_backend="sdxl", image_device="cuda:0",
+                                  output_dir=tmp_path))
+    assert len(calls) == 1 and calls[0].device == "cuda:0"
+    assert not any(name in sys.modules for name in ("diffusers",))
+
+
+def test_app_real_pipeline_uses_explicit_config(monkeypatch):
+    captured = []
+
+    def factory(config):
+        captured.append(config)
+        return object()
+
+    monkeypatch.setattr(app, "build_pipeline", factory)
+    pipeline, config = app.build_real_pipeline()
+    assert pipeline is not None
+    assert captured == [config]
+    assert (config.story_backend, config.image_backend) == ("qwen", "sdxl")
+    assert (config.resolved_story_device, config.resolved_image_device) == ("cuda:0", "cuda:1")
+    assert config.max_retries == 2
+
+
+def test_real_runtime_fails_without_cuda(monkeypatch):
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False, device_count=lambda: 0)
+    ))
+    with pytest.raises(RuntimeError, match="CUDA"):
+        app.validate_real_runtime("cuda:0", "cuda:1")
+
+
+def test_real_runtime_fails_when_second_gpu_missing(monkeypatch):
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: True, device_count=lambda: 1)
+    ))
+    with pytest.raises(RuntimeError, match="Không đủ GPU"):
+        app.validate_real_runtime("cuda:0", "cuda:1")
+
+
+def test_real_cli_does_not_run_inference_during_setup(monkeypatch, tmp_path):
+    config = PipelineConfig(story_backend="qwen", story_device="cuda:0",
+                            image_backend="sdxl", image_device="cuda:1",
+                            output_dir=tmp_path)
+    fake_pipeline = object()
+    launches = []
+
+    monkeypatch.setattr(app, "build_real_pipeline", lambda **kwargs: (fake_pipeline, config))
+    monkeypatch.setattr(app, "validate_real_runtime", lambda *args: None)
+    monkeypatch.setattr(app, "create_demo", lambda pipeline, *, demo_mode: (
+        launches.append(("create", pipeline, demo_mode)) or SimpleNamespace(
+            launch=lambda **kw: launches.append(("launch", kw))
+        )
+    ))
+    app.main(["--real", "--port", "7890"])
+    assert launches[0] == ("create", fake_pipeline, False)
+    assert launches[1][0] == "launch"
+    assert launches[1][1]["server_port"] == 7890
+    assert launches[1][1]["allowed_paths"] == [str(tmp_path.resolve())]
+
+
+def test_real_and_demo_are_mutually_exclusive():
+    with pytest.raises(SystemExit):
+        app.main(["--real", "--demo"])
