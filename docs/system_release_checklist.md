@@ -1,12 +1,13 @@
 # System audit và release gates — 29/11/2026
 
-Trạng thái: **REAL AI INTEGRATION IMPLEMENTED — GPU E2E NOT YET VERIFIED**.
-Không merge, không tạo release tag từ checklist này.
+Trạng thái kiểm tra 29/11/2026: **REAL AI INTEGRATION IMPLEMENTED — GPU E2E NOT YET VERIFIED**. CI và phần mềm CPU không thay thế việc chạy GPU.
+Không tạo release tag từ checklist này. Các PR #44/#45 đã merge là mốc tích hợp code, **không** phải chứng nhận bản phát hành cuối.
 
 ## Source audit
 
 - [x] PR #44 merged, main base `32fe9fc43cff99475f0d00bc99199b06676f5b21`.
-- [x] PR #41 draft/open và Issue #13 open tại audit; không coi các checklist đó đã xong.
+- [x] PR #45 đã merge về `main` tại `4eca243c216cd85cd79c5e49ebca70ab130d45d7`; CI PR #45 PASS (run `46172773825`, CPU regression).
+- [x] PR #41 đã đóng **không merge** vì README/requirements/CI/checklist cũ được thay thế trên main. Issue #13 vẫn mở và không được coi là nghiệm thu.
 - [x] Fast-forward từ main cũ, nhánh audit riêng; notebooks local được bảo toàn.
 - [x] Qwen/Story/Repair/Semantic prompts, Shared Schema và controller algorithm không sửa.
 - [x] Không tạo orchestration song song, mock fallback hoặc real inference trong CPU verification.
@@ -38,6 +39,16 @@ invalid dừng trước model load.
 - PNG mock đã được mở để kiểm tra bố cục/captions. Mock download SHA-256: `f2ef22b1155cb2ddea48ec3edff6485c30bc8332904089fdc3a67698df2264ec`.
 - Offline: synthetic PNG + synthetic receipt test cho viewer/download, path/checksum failures; không có SDXL album thật được nghiệm thu trong audit.
 - `pip check`: PASS, không cài/nâng/hạ packages.
+
+## Tình trạng bàn giao hiện tại
+
+- [x] CPU regression trên PR #45 đã PASS, nhưng muốn phát hành cần kiểm tra lại CI ở **commit release cuối cùng** nếu có thêm thay đổi.
+- [ ] Xác nhận Kaggle cấp hai GPU và bản cài CUDA/diffusers/transformers tương thích.
+- [ ] Chạy và lưu bằng chứng đầu-cuối Qwen→SDXL→Gradio (không thay bằng ảnh mock hoặc PNG offline).
+- [ ] Copy các SDXL comic đã sinh và kiểm chứng vào máy trình chiếu cùng receipt `provenance.json` được nhóm phê duyệt.
+- [ ] Kiểm tra trình duyệt, download PNG và fonts trên chính laptop Windows/Mac sẽ dùng bảo vệ.
+- [ ] Bản báo cáo Word/PDF cuối cần sửa theo **kết quả GPU thực tế** (không viết rằng đã nghiệm thu khi chưa chạy) và ký duyệt trước khi upload.
+- [ ] Tạo release tag chỉ sau khi tất cả gates bắt buộc đã đạt và nguồn gốc artifacts được ghi nhận.
 
 ## Điều kiện trước GPU experiment
 
