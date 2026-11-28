@@ -88,6 +88,19 @@ Bước cài packages cần nguồn package phù hợp; các ví dụ CPU mock b
 
 Dependencies GPU được tách trong [requirements-llm.txt](requirements-llm.txt) và [tài liệu môi trường](docs/environment.md), không nằm trong hướng dẫn CPU này. Không tự nâng/hạ packages hoặc tải weights khi chỉ muốn xem demo mock.
 
+## 5A. Chạy nhanh Gradio demo cho giảng viên (mock/CPU)
+
+Gradio UI đã merge qua PR #27. Backend mock chỉ nhận **summary mẫu** trong nút Ví dụ, không tự sinh truyện tùy ý và không dùng GPU. Từ repository root, với Python 3.12 và môi trường ảo đã tạo:
+
+```bash
+python -m pip install -r requirements-ui.txt
+python app.py --demo
+```
+
+Mở địa chỉ hiển thị (mặc định `http://127.0.0.1:7860`), chọn summary tại **Ví dụ**, bấm **Tạo truyện tranh**, xem 4 panels/Storyboard/prompts và tải comic PNG 2×2. Chuẩn bị sẵn ảnh dự phòng nếu máy trình chiếu không chạy được Gradio. Không gọi chế độ này là live SDXL/Qwen.
+
+Tài liệu cho giảng viên và kịch bản 5 phút: [Hồ sơ xem trước](docs/BAO_CAO_GUI_GIANG_VIEN.md) và [Demo 5 phút](docs/DEMO_5_PHUT.md) (đang ở PR #42, các liên kết chỉ hoạt động trên nhánh chứa tài liệu). Báo cáo PDF/DOCX cần được TV1 tải lên nhánh review riêng trước khi merge.
+
 ## 6. Hướng dẫn chạy CPU mock pipeline
 
 Linux:
@@ -129,7 +142,7 @@ Có thể chạy CPU tests từ repository root:
 .venv/bin/python -m pytest -q
 ```
 
-Trên Windows dùng `.\.venv\Scripts\python.exe -m pytest -q`. Lần verification Ubuntu ở Task 11A.4 ghi nhận **1002 tests PASS**; đây là kiểm thử phần mềm, không phải số mẫu đánh giá chất lượng model.
+Trên Windows dùng `.\.venv\Scripts\python.exe -m pytest -q`. Lần verification Ubuntu ở Task 11A.4 ghi nhận **1002 tests PASS** (mốc lịch sử). TV2/TV3 có báo cáo các lần chạy khác nhau trên các commit/môi trường khác; **không dùng số lượng tests cũ làm bằng chứng pass cho commit phát hành hiện tại**. Cần chạy lại `python -m pytest -q`, lưu SHA và terminal log.
 
 Cấu hình nâng cao dùng `PipelineConfig` và `load_pipeline_config`. Precedence của loader là defaults → YAML → supported environment overrides → explicit caller overrides; không tự đọc `.env`. Mock default retry 0, Qwen default retry 2, explicit retry 0 được giữ nguyên. Lệnh demo luôn dùng CPU mock, không ngầm chuyển sang Qwen. Chi tiết tại [configuration](docs/configuration.md).
 
@@ -181,12 +194,12 @@ Evidence ZIPs được lưu ngoài repository, không commit raw outputs hoặc 
 - Conditional Repair Success dùng số eligible initial failures đã thực sự gọi repair backend làm mẫu số; zero denominator trả `null`.
 - Tách physical cost khỏi logical B0/B1 cost, backend invocation khỏi observed model.generate count; missing measurements giữ `null/not_available`.
 
-Để đánh giá nội dung truyện có hợp lý và bám sát tóm tắt ban đầu hay không, nhóm dự kiến đối chiếu kết quả của mô hình với các nhận xét do con người thực hiện. Chỉ những nhận xét đã được kiểm tra và thống nhất mới được dùng làm dữ liệu chuẩn để đánh giá. Các trường hợp còn chưa chắc chắn được ghi nhận riêng, không tự động tính là đúng hoặc sai.
+Nhóm đã thực hiện human adjudication trên 12 Storyboard B1 development với phiếu độc lập của TV1/TV2/TV3, hợp nhất các finding trùng và thống nhất phương án B: 19 semantic findings (11 error, 8 warning), 10/12 case có finding và 2 case NO_ERROR. Hai lỗi thiếu scene character references ở case_010 được ghi nhận riêng ngoài taxonomy tám mã. Đây là đánh giá development, không phải held-out Test hoặc so sánh trực tiếp B0/B1 về semantic accuracy.
 
 - Semantic Evaluation cần human annotations độc lập với reviewer predictions, tám canonical issue codes và evidence truy vết đúng source/path/quote.
 - Full gold gate không mở khi còn unresolved uncertain findings. One-to-one matching cần explicit human discrepancy mapping; exact evidence không chứng minh semantic reasoning đúng.
 
-Official dataset/split/rubric ở PR #20 chưa được nghiệm thu. Chưa có official Test scores hoặc semantic precision/recall/F1; không dùng synthetic fixtures làm official gold và không đưa human labels vào model prompts. Real-image comparison cần TV2 bàn giao backend/evidence và quy trình đánh giá ảnh riêng.
+PR #20 đã đóng không merge. Chưa có official held-out Test scores hoặc semantic precision/recall/F1; không dùng synthetic fixtures làm official gold và không đưa human labels vào model prompts. Real-image Task 6 A/B đã có 20 comics và phiếu chấm, nhưng số cặp nhỏ nên không suy rộng thành kết luận superiority.
 
 ## 9. Cấu trúc repository
 
@@ -209,7 +222,7 @@ assets/fonts/           # Font renderer và license/provenance
 notebooks/              # Các notebooks đã được version trong repository
 tests/                 # Unit và integration tests
 docs/                  # Tài liệu kỹ thuật theo từng task
-data/                  # Khu vực dữ liệu; official dataset còn chờ review
+data/                  # Khu vực dữ liệu; private human evidence bàn giao ngoài repository
 ```
 
 `app.py` có Gradio demo entry point `python app.py --demo` trên `main` (mock); chưa nghiệm thu production entry point Qwen → SDXL. Các notebooks thực nghiệm local và ZIP artifacts không mặc nhiên là files đã phát hành trong repository.
@@ -228,14 +241,14 @@ Ownership và phối hợp review được mô tả trong [CONTRIBUTING.md](CONT
 
 - B0/B1 mới được so sánh trên 12 development inputs; integration smoke chỉ gồm một input. Chưa đủ bằng chứng để kết luận khả năng tổng quát hóa.
 - Structurally accepted vẫn có thể sai ngữ nghĩa. Semantic Reviewer V1/V2 giữ cho offline analysis, không dùng làm production hard gate hoặc automatic repair trigger.
-- Mock images không phản ánh khả năng minh họa hoặc character consistency của model ảnh. Chưa nghiệm thu SDXL/real diffusion trong shared factory.
+- Mock images không phản ánh khả năng minh họa hoặc character consistency của model ảnh. Có năm truyện SDXL sinh thật ở Kaggle GPU (artifacts riêng) và SDXL backend có thể được tiêm explicit vào factory; **chưa nghiệm thu Gradio live Qwen → SDXL**.
 - Human adjudication 12 B1 development Storyboard đã được TV1/TV2/TV3 thống nhất phương án B (19 finding: 11 error, 8 warning); không suy rộng sang official held-out Test. Gradio UI PR #27 đã merge, nhưng demo được kiểm chứng là mock.
 - Chưa xác nhận toàn bộ main trên Windows 11; môi trường GPU và dependency versions có thể khác giữa các Kaggle sessions.
 - Chưa có automatic GPU offloading manager hoặc đánh giá đầy đủ tài nguyên khi kết hợp Qwen với real image backend.
 
 ## 12. Tài liệu tham khảo và quyền sử dụng
 
-- AI VIET NAM — AIO2025 — Project: Comic Generation: tài liệu nhóm dùng làm nguồn tham khảo. Repository chưa lưu PDF/phiên bản/trang để đối chiếu; không gán các cải tiến của nhóm thành nội dung đã xác minh từ tài liệu này.
+- AI VIET NAM — AIO2025 — Project: Comic Generation là tài liệu yêu cầu; phần deterministic validation, bounded repair, protocol kiểm thử và adjudication là phần mở rộng do nhóm tự xây dựng, được phân biệt trong Báo cáo 2. Không phân phối lại tài liệu AIO2025 nếu chưa có quyền.
 - Hướng dẫn và provenance Qwen: [Qwen inference](docs/qwen_inference.md), [Qwen repair](docs/qwen_repair.md), [model/license review](docs/model_license.md).
 - Contracts: [data contract](docs/data_contract.md), [validation và repair](docs/validation_and_repair.md), [repair controller](docs/repair_controller.md), [semantic validation](docs/semantic_validation.md).
 - Thực nghiệm và tái lập: [Kaggle workflow](docs/kaggle_workflow.md), [offline evaluation](docs/evaluation_workflow.md).
