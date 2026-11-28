@@ -4,7 +4,7 @@
 
 PR #44 đã merge vào main tại `32fe9fc43cff99475f0d00bc99199b06676f5b21`.
 Audit này sửa boundary/configuration và chạy CPU doubles; chưa chạy Qwen hoặc SDXL thật.
-PR #41 còn draft/open khi audit; không coi tài liệu trên nhánh đó đã phát hành.
+Sau audit, PR #45 đã merge vào `main` tại `4eca243c216cd85cd79c5e49ebca70ab130d45d7` và CI CPU đã PASS (run `46172773825`). PR #41 được đóng không merge vì tài liệu cũ đã được thay thế. **Chưa có bằng chứng GPU E2E**.
 Issue #13 còn open. Không dùng CPU tests hoặc các experiments model riêng để kết luận
 pipeline Qwen → SDXL → Gradio đã được nghiệm thu.
 
