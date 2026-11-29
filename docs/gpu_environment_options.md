@@ -1,4 +1,8 @@
-# Phương án môi trường GPU — khảo sát 30/11/2026
+# Phương án môi trường GPU — khảo sát lịch sử 30/11/2026
+
+**Quyết định mới của người dùng: chỉ Kaggle miễn phí.** Các phương án trả phí
+dưới đây không thuộc kế hoạch hiện hành; xem [Kaggle scratch storage](kaggle_scratch_storage.md).
+Không tạo tài nguyên hoặc dùng billing từ khảo sát này.
 
 **Chỉ kiểm tra khả thi/giá công khai. Không tạo VM/Pod, đặt chỗ, cài packages,
 model weights hoặc chạy inference.** Availability, quota, driver và giá chính
@@ -74,10 +78,10 @@ A6000 vào cấu hình hai device hiện hành như một phương án thay th�
 
 ## Kết luận vận hành
 
-Khuyến nghị giữ hai T4 và chọn GCE + disk 100 GiB nếu người dùng có quota/
-billing phù hợp. Đây là **khả thi về cấu hình**, chưa provisioning/GPU-tested.
-Kaggle chỉ trở lại lựa chọn nếu có storage thực sự đáp ứng gate. Runpod là
-fallback cần thay approval/hardware review, không phải drop-in hiện tại.
+Khuyến nghị hiện hành: khảo sát [Kaggle scratch miễn phí](kaggle_scratch_storage.md),
+giữ hai T4 và mọi storage guard. Chưa đo scratch thì chưa chọn path hoặc mở
+GPU gate. Các phần GCE/Runpod phía trên là khảo sát lịch sử, không còn thuộc
+kế hoạch được người dùng cho phép và không được khởi tạo trong task này.
 
 Sau source được review và merge: freeze exact release SHA/41 hashes, image và
 package versions, input, startup Xet flag, mount layout, một request 1800 giây

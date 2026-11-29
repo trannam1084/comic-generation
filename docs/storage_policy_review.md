@@ -38,7 +38,9 @@ cấp credit cho warm cache, symlinks hoặc hardlinks; v2 chưa xác minh chún
 Floor là kiểm tra tối thiểu, không phải bảo đảm chạy được chỉ cần đúng 25 GiB.
 
 Factory truyền `config.resolved_cache_dir` cho cả Qwen và SDXL. Với harness,
-cache cố định `/kaggle/working/hf_cache`. Không chuyển model sang cache khác,
+schema v1 lịch sử dùng `/kaggle/working/hf_cache`; schema v2 mới lấy exact
+frozen scratch/cache/output paths theo [Kaggle scratch storage](kaggle_scratch_storage.md).
+Không tự chuyển model sang cache khác,
 không xóa cache, không tự đặt biến môi trường hoặc đổi inference settings.
 
 CLI harness luôn chạy storage audit trước `execute()`/factory/model loading.
@@ -142,7 +144,8 @@ human visual review tiếp tục là điều kiện riêng, không tự mở qua
   sửa environment của worker; notebook approval cuối phải truyền flag trước
   khi khởi động Python subprocess. CPU Hub version được ghi riêng, không coi
   đó là bằng chứng đã test lại worker v2.
-- Một `MODEL_CACHE_DIR` dùng chung giữa preflight và production execution;
+- Ở schema v1 lịch sử, `MODEL_CACHE_DIR` dùng chung giữa preflight và execution;
+  schema v2 thay bằng exact `storage.cache_dir` của frozen plan;
   factory chuyển nguyên path này vào cả Qwen và SDXL. Python temp lấy từ
   `tempfile.gettempdir()`; Gradio temp lấy trực tiếp public
   `gradio.utils.get_upload_folder()`, gồm fallback khi environment là chuỗi
@@ -162,4 +165,6 @@ human visual review tiếp tục là điều kiện riêng, không tự mở qua
   hashes notebook/plan mới và chạy CI ở release commit. Không lấy SHA merge
   dự đoán hoặc PR CI làm bằng chứng release. Không tự bật approval flags.
 
-Phương án môi trường và chi phí khảo sát: [GPU environment options](gpu_environment_options.md).
+Kế hoạch hiện hành ưu tiên [Kaggle scratch miễn phí](kaggle_scratch_storage.md).
+[GPU environment options](gpu_environment_options.md) giữ khảo sát lịch sử, không phải
+phê duyệt hoặc khuyến nghị dùng dịch vụ trả phí trong task này.
