@@ -112,3 +112,7 @@ Task09D.2B riêng đã ghi nhận paired development structural acceptance10/12�
 ## 8. Verification sau strict YAML fix — Task10A.1.2
 
 Targeted config/factory+integration178PASS; full CPU877PASS, không skipped/failed/errors. Hai original duplicate YAML probes đều reject trước factory build/load. Strict loader giữ safe constructors/global PyYAML state, không echo key/value; malformed/empty/invalid shape/object tags vẫn reject. Actual default CPU mock CLI tiếp tục tạo unique1060×1320PNG. Không thay adapters, shared Qwen runtime, Story/Repair prompts hoặc acceptance algorithm. Không có real factory GPU inference trong task này.
+
+## Input-grounded prompt profile (CPU engineering)
+
+Shared factory chọn `character_grounded` cho Qwen initial/repair; direct Qwen backend giữ default historical baseline. Có thể chọn baseline explicit bằng factory keyword cho so sánh được duyệt. Model/revisions, Shared Schema, bounded repair và semantic contradiction gate giữ nguyên. Xem [profile/version/data boundary](grounded_story_generation.md) và [rubric review bốn ảnh](visual_acceptance_rubric.md). Chưa có GPU inference hoặc bằng chứng giảm semantic errors cho profile mới; approval package mới chỉ chuẩn bị sau review/merge exact source.

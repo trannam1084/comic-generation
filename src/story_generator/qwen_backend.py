@@ -14,6 +14,7 @@ from uuid import uuid4
 from .prompts import PROMPT_VERSION, build_story_messages
 from .repair import RepairFeedback
 from .repair_prompts import REPAIR_PROMPT_VERSION, build_repair_messages
+from .grounded_prompts import prompt_builders
 
 
 MODEL_ID = "Qwen/Qwen2.5-3B-Instruct"
@@ -68,7 +69,10 @@ class QwenStoryBackend:
         repetition_penalty: float = 1.0,
         cache_dir: str | None = None,
         loader: Callable[..., tuple[Any, Any, Any]] | None = None,
+        prompt_profile: str = "baseline",
     ) -> None:
+        prompt_builders(prompt_profile)
+        self._prompt_profile = prompt_profile
         if not isinstance(device, str) or re.fullmatch(r"cuda:[0-9]+", device) is None:
             raise ValueError("Chọn một GPU rõ ràng dạng cuda:N; không tự phân phối model.")
         if type(max_new_tokens) is not int or max_new_tokens <= 0:
@@ -98,6 +102,11 @@ class QwenStoryBackend:
         self._last_repair: dict[str, Any] | None = None
 
     @property
+    def prompt_profile(self) -> str:
+        """Historical direct backend defaults to baseline; factory selects grounding."""
+        return self._prompt_profile
+
+    @property
     def generation_parameters(self) -> dict[str, Any]:
         """Caller không sửa trực tiếp cấu hình bên trong instance."""
         return deepcopy(self._parameters)
@@ -121,8 +130,12 @@ class QwenStoryBackend:
 
     def generate(self, summary: str) -> str:
         """Trả decoded continuation nguyên trạng; parsing/repair không thuộc backend."""
+        if self._prompt_profile == "baseline":
+            builder, version = build_story_messages, PROMPT_VERSION
+        else:
+            builder, version, _, _ = prompt_builders(self._prompt_profile)
         return self._generate_messages(
-            lambda: build_story_messages(summary), purpose="story_generation", prompt_version=PROMPT_VERSION
+            lambda: builder(summary), purpose="story_generation", prompt_version=version
         )
 
     @property
@@ -153,9 +166,12 @@ class QwenStoryBackend:
 
     def generate_repair(self, feedback: RepairFeedback) -> str:
         """Một repair call trên cùng cached runtime; controller chịu trách nhiệm validation."""
+        if self._prompt_profile == "baseline":
+            builder, version = build_repair_messages, REPAIR_PROMPT_VERSION
+        else:
+            _, _, builder, version = prompt_builders(self._prompt_profile)
         return self._generate_messages(
-            lambda: build_repair_messages(feedback),
-            purpose="story_repair", prompt_version=REPAIR_PROMPT_VERSION,
+            lambda: builder(feedback), purpose="story_repair", prompt_version=version,
         )
 
     def _generate_messages(

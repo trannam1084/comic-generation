@@ -26,10 +26,13 @@ def build_pipeline(
     image_backend: BaseImageGenerator | None = None,
     renderer_backend: ComicRenderer | None = None,
     qwen_loader: Callable[..., tuple[Any, Any, Any]] | None = None,
+    story_prompt_profile: str = "character_grounded",
 ) -> ComicPipeline:
     """Explicit dependencies ưu tiên default constructors; config không đọc environment/YAML."""
     if qwen_loader is not None and not callable(qwen_loader):
         raise TypeError("qwen_loader phải là callable test loader.")
+    from src.story_generator.grounded_prompts import prompt_builders
+    prompt_builders(story_prompt_profile)
     if config is None:
         config = PipelineConfig()
     if not isinstance(config, PipelineConfig):
@@ -43,7 +46,8 @@ def build_pipeline(
             raise ValueError("Qwen selection không nhận story-stage/backend override; dùng qwen_loader test seam.")
         # Import module nhẹ khi được chọn; constructor không load GPU packages/weights.
         from src.story_generator.qwen_backend import QwenStoryBackend
-        qwen = QwenStoryBackend(device=config.resolved_story_device, cache_dir=config.resolved_cache_dir, loader=qwen_loader)
+        qwen = QwenStoryBackend(device=config.resolved_story_device, cache_dir=config.resolved_cache_dir,
+                               loader=qwen_loader, prompt_profile=story_prompt_profile)
         initial_backend = repair_backend = qwen
     elif qwen_loader is not None:
         raise ValueError("qwen_loader chỉ dùng với explicit qwen mode.")
