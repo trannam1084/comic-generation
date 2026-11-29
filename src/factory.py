@@ -61,7 +61,9 @@ def build_pipeline(
         if config.image_backend == 'sdxl':
             # Lazy imports and construction: GPU weights are loaded only on generate().
             from src.image_generator.sdxl_generator import SDXLConfig, SDXLImageGenerator
-            image_backend = SDXLImageGenerator(SDXLConfig(device=config.resolved_image_device))
+            image_backend = SDXLImageGenerator(
+                SDXLConfig(device=config.resolved_image_device, cache_dir=config.resolved_cache_dir)
+            )
         else:
             image_backend = MockImageGenerator()
     return ComicPipeline(

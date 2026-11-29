@@ -316,7 +316,12 @@ def build_demo_pipeline() -> tuple[ComicPipeline, PipelineConfig]:
     return build_pipeline(config), config
 
 
-def build_real_pipeline(*, story_device: str = "cuda:0", image_device: str = "cuda:1") -> tuple[ComicPipeline, PipelineConfig]:
+def build_real_pipeline(
+    *,
+    story_device: str = "cuda:0",
+    image_device: str = "cuda:1",
+    cache_dir: str | Path | None = None,
+) -> tuple[ComicPipeline, PipelineConfig]:
     """Qwen + SDXL thật, mỗi model trên GPU riêng. Constructor không tải weights."""
     config = PipelineConfig(
         story_backend="qwen",
@@ -324,6 +329,7 @@ def build_real_pipeline(*, story_device: str = "cuda:0", image_device: str = "cu
         story_device=story_device,
         image_device=image_device,
         output_dir=REAL_OUTPUT_DIR,
+        cache_dir=cache_dir,
     )
     return build_pipeline(config), config
 
