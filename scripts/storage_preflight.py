@@ -142,8 +142,10 @@ def evaluate_storage(probes: dict, sizes: dict, *, xet_disabled: bool) -> dict:
             'warm_cache_credit_bytes': 0, 'reserve_basis': 'conservative_estimate_not_measured_peak'}
 
 
-def audit_storage(models: dict, cache_dir: Path, output_root: Path) -> dict:
+def audit_storage(models: dict, cache_dir: Path, output_root: Path, *,
+                  scratch_root: Path | None = None) -> dict:
     try:
+        layout = check_scratch_layout(scratch_root, cache_dir, output_root) if scratch_root is not None else None
         sizes = payload_sizes(models)
         # Both concrete backends receive cache_dir explicitly; Hub defaults cannot split them.
         from gradio.utils import get_upload_folder
@@ -157,8 +159,69 @@ def audit_storage(models: dict, cache_dir: Path, output_root: Path) -> dict:
             raise ValueError('Render target is outside the budgeted writable output filesystem')
         effective = import_module('huggingface_hub.constants').HF_HUB_DISABLE_XET
         result = evaluate_storage(probes, sizes, xet_disabled=effective)
-        result.update(targets=probes, render_target=render_target, precheck_only=True)
+        result.update(targets=probes, render_target=render_target, precheck_only=True, scratch_layout=layout)
         return result
     except (ValueError, TypeError, AttributeError, OSError, ImportError, OverflowError):
         return {'policy_version': POLICY_VERSION, 'ready': False, 'status': 'BLOCKED',
                 'errors': ['storage_evidence_incomplete'], 'filesystems': []}
+
+
+KAGGLE_WORKING = Path('/kaggle/working')
+
+
+def validate_storage_plan(settings: dict) -> dict[str, str]:
+    """Schema-v2 frozen paths; no environment overrides, normalization or fallback."""
+    if not isinstance(settings, dict) or set(settings) != {
+            'cache_dir', 'scratch_root', 'output_root', 'persistence'}:
+        raise ValueError('Incomplete frozen storage paths')
+    if settings['persistence'] != 'kaggle_working':
+        raise ValueError('Only Kaggle saved-output persistence is implemented')
+    paths = {}
+    for key in ('cache_dir', 'scratch_root', 'output_root'):
+        raw = settings[key]
+        if (not isinstance(raw, str) or not raw or raw != raw.strip()
+                or '\\' in raw or '\x00' in raw):
+            raise ValueError('Invalid frozen storage path')
+        raw.encode('utf-8')
+        path = Path(raw)
+        if not path.is_absolute() or '..' in path.parts or str(path) != raw:
+            raise ValueError('Frozen storage path must be canonical and absolute')
+        paths[key] = path
+    cache, scratch, output = (paths[k] for k in ('cache_dir', 'scratch_root', 'output_root'))
+    if cache == scratch or not cache.is_relative_to(scratch):
+        raise ValueError('Cache must be a child of the frozen scratch root')
+    if (scratch == Path('/') or scratch.is_relative_to(KAGGLE_WORKING)
+            or KAGGLE_WORKING.is_relative_to(scratch)):
+        raise ValueError('Scratch must be outside the saved-output tree')
+    if output == KAGGLE_WORKING or not output.is_relative_to(KAGGLE_WORKING):
+        raise ValueError('Evidence output must be under Kaggle working')
+    if cache.is_relative_to(output) or output.is_relative_to(cache):
+        raise ValueError('Model cache must not overlap saved evidence')
+    return dict(settings)
+
+
+def check_output_persistence(output_root: Path) -> None:
+    """Check saved-output location, not proof of a completed Kaggle output upload."""
+    if not KAGGLE_WORKING.is_dir() or output_root.resolve() != output_root:
+        raise ValueError('Saved-output root is missing or redirected')
+    if not output_root.is_relative_to(KAGGLE_WORKING):
+        raise ValueError('Output root is not in Kaggle saved output')
+    output_probe = probe_target(output_root)
+    if (output_probe['st_dev'] != KAGGLE_WORKING.stat().st_dev
+            or not output_probe['writable']):
+        raise ValueError('Output persistence filesystem is not verified')
+
+
+def check_scratch_layout(scratch_root: Path, cache_dir: Path, output_root: Path) -> dict:
+    """Missing scratch is a blocker; never substitute its parent or create it."""
+    if not scratch_root.is_dir() or scratch_root.resolve() != scratch_root:
+        raise ValueError('Frozen scratch root missing or redirected')
+    if cache_dir.resolve() != cache_dir or not cache_dir.is_relative_to(scratch_root):
+        raise ValueError('Frozen cache path is redirected or outside scratch')
+    scratch = probe_target(scratch_root)
+    cache = probe_target(cache_dir)
+    output = probe_target(output_root)
+    if (not scratch['writable'] or scratch['st_dev'] != cache['st_dev']
+            or cache['st_dev'] == output['st_dev']):
+        raise ValueError('Separate writable scratch filesystem not verified')
+    return {'scratch': scratch, 'separate_from_output': True}

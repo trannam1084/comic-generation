@@ -68,7 +68,11 @@ def validate_plan(path: Path, expected_sha: str) -> dict:
     required = {'schema_version', 'source_commit', 'source_hashes', 'original_summary', 'summary_sha256',
                 'system_hashes', 'initial_message_sha256', 'expected_packages', 'models',
                 'timeout_seconds', 'max_retries', 'base_seed', 'gpu_execution_approved', 'rights_confirmed'}
-    if set(plan) != required or plan['schema_version'] != '1':
+    if plan.get('schema_version') == '2':
+        required.add('storage')
+        from scripts.storage_preflight import validate_storage_plan
+        validate_storage_plan(plan.get('storage'))
+    if set(plan) != required or plan['schema_version'] not in {'1', '2'}:
         raise ValueError('Unsupported approval schema')
     if not isinstance(plan['source_commit'], str) or not HEX40.fullmatch(plan['source_commit']) or source_commit() != plan['source_commit']:
         raise ValueError('Source commit mismatch')
@@ -118,7 +122,8 @@ def validate_plan(path: Path, expected_sha: str) -> dict:
 
 
 def runtime_audit(*, model_access: bool = False, expected_packages: dict | None = None,
-                  storage_paths: tuple[Path, Path] | None = None) -> dict:
+                  storage_paths: tuple[Path, Path] | None = None,
+                  scratch_root: Path | None = None) -> dict:
     """No tensor operations, weights or environment dump. Missing data stays unavailable."""
     audit = {'python': sys.version.split()[0], 'packages': {}, 'gpu': [], 'errors': [],
              'disk_free_bytes': shutil.disk_usage(ROOT).free, 'context_precheck': 'not_checked',
@@ -164,7 +169,8 @@ def runtime_audit(*, model_access: bool = False, expected_packages: dict | None 
         audit['errors'].append('model_access_not_checked')
     if storage_paths is not None:
         from scripts.storage_preflight import audit_storage
-        audit['storage_audit'] = audit_storage(model_metadata, *storage_paths)
+        audit['storage_audit'] = audit_storage(model_metadata, *storage_paths,
+                                              **({'scratch_root': scratch_root} if scratch_root is not None else {}))
         audit['errors'].extend(audit['storage_audit']['errors'])
     audit['ready_for_inference'] = not audit['errors']
     return audit
@@ -327,8 +333,15 @@ def execute(plan: dict, root: Path, *, transport=run_ui_request) -> dict:
     """Transport injection is CPU-test-only; CLI exposes no injected runtime/transport."""
     from src.factory import PipelineConfig,build_pipeline
     from PIL import Image
+    cache_dir = MODEL_CACHE_DIR
+    if 'storage' in plan:
+        from scripts.storage_preflight import validate_storage_plan
+        settings = validate_storage_plan(plan['storage'])
+        if root.parent != Path(settings['output_root']):
+            raise ValueError('Execution output differs from frozen storage plan')
+        cache_dir = Path(settings['cache_dir'])
     config=PipelineConfig(story_backend='qwen',image_backend='sdxl',story_device='cuda:0',image_device='cuda:1',
-                          output_dir=root/'render',cache_dir=str(MODEL_CACHE_DIR),max_retries=2,base_seed=42)
+                          output_dir=root/'render',cache_dir=str(cache_dir),max_retries=2,base_seed=42)
     started=perf_counter()
     response=None;error_category=None
     with observe(root) as state:
@@ -369,16 +382,34 @@ def main(argv=None) -> int:
     args.output_root=args.output_root.resolve()
     if args.output_root.is_relative_to(ROOT):
         parser.error('Real evidence must stay outside the Git repository')
+    try:
+        plan=validate_plan(args.plan,args.plan_sha256) if args.plan and args.plan_sha256 else None
+        if bool(args.plan) != bool(args.plan_sha256):
+            raise ValueError('Plan and checksum must be supplied together')
+        if args.execute_approved and (not plan or not plan['gpu_execution_approved'] or not plan['rights_confirmed']):
+            raise ValueError('Explicit frozen execution and rights approval required')
+        if args.execute_approved and plan.get('schema_version') == '1':
+            raise ValueError('New inference requires schema-v2 frozen storage paths')
+        cache_dir, scratch_root = MODEL_CACHE_DIR, None
+        if plan and 'storage' in plan:
+            from scripts.storage_preflight import validate_storage_plan, check_output_persistence
+            settings = validate_storage_plan(plan['storage'])
+            if args.output_root != Path(settings['output_root']):
+                raise ValueError('CLI output differs from frozen saved-output root')
+            check_output_persistence(args.output_root)
+            cache_dir, scratch_root = Path(settings['cache_dir']), Path(settings['scratch_root'])
+    except Exception as exc:
+        print(json.dumps({'status':'failed_or_not_run','gpu_e2e_pass':False,
+                          'error_category':type(exc).__name__,'stage':'approval_or_storage_paths'}))
+        return 2
     args.output_root.mkdir(parents=True,exist_ok=True)
     root=Path(mkdtemp(prefix='real-e2e-',dir=args.output_root))
     outcome={'status':'not_run','gpu_e2e_pass':False,'reason':'preflight_only'}
     try:
-        plan=validate_plan(args.plan,args.plan_sha256) if args.plan and args.plan_sha256 else None
-        if args.execute_approved and (not plan or not plan['gpu_execution_approved'] or not plan['rights_confirmed']):
-            raise ValueError('Explicit frozen execution and rights approval required')
         audit=runtime_audit(model_access=args.check_model_access,
                             expected_packages=plan['expected_packages'] if plan else None,
-                            storage_paths=(MODEL_CACHE_DIR, root))
+                            storage_paths=(cache_dir, root),
+                            **({'scratch_root': scratch_root} if scratch_root is not None else {}))
         write_json(root/'runtime_audit.json',audit)
         write_json(root/'session_manifest.json',{'source_commit':source_commit(),'execution_requested':args.execute_approved,
                     'model_generate_count':'not_available','pipeline_budget':1,'qwen_invocation_budget':3,
