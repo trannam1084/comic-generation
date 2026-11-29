@@ -32,6 +32,7 @@ MODELS = {'qwen': ('Qwen/Qwen2.5-3B-Instruct', 'aa8e72537993ba99e69dfaafa59ed015
           'sdxl': ('Lykon/dreamshaper-xl-v2-turbo', 'f70ad5bce436c640d23fc02cd0a6ccc787280b6e')}
 HEX40 = re.compile(r'[0-9a-f]{40}')
 HEX64 = re.compile(r'[0-9a-f]{64}')
+MODEL_CACHE_DIR = Path('/kaggle/working/hf_cache')
 
 
 def sha(data: bytes) -> str:
@@ -79,6 +80,7 @@ def validate_plan(path: Path, expected_sha: str) -> dict:
                      for p in (ROOT/folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts)
     mandatory.update(str(p.relative_to(ROOT)) for p in ROOT.glob('requirements*.txt'))
     mandatory.add('configs/settings.yaml')
+    mandatory.add('scripts/storage_preflight.py')
     if not isinstance(hashes, dict) or set(hashes) != mandatory:
         raise ValueError('Incomplete source inventory')
     for name, digest in hashes.items():
@@ -115,7 +117,8 @@ def validate_plan(path: Path, expected_sha: str) -> dict:
     return plan
 
 
-def runtime_audit(*, model_access: bool = False, expected_packages: dict | None = None) -> dict:
+def runtime_audit(*, model_access: bool = False, expected_packages: dict | None = None,
+                  storage_paths: tuple[Path, Path] | None = None) -> dict:
     """No tensor operations, weights or environment dump. Missing data stays unavailable."""
     audit = {'python': sys.version.split()[0], 'packages': {}, 'gpu': [], 'errors': [],
              'disk_free_bytes': shutil.disk_usage(ROOT).free, 'context_precheck': 'not_checked',
@@ -140,16 +143,18 @@ def runtime_audit(*, model_access: bool = False, expected_packages: dict | None 
             import_module(name)
     except Exception as exc:
         audit['errors'].append('runtime_import_' + type(exc).__name__)
-    if audit['disk_free_bytes'] < 25 * 1024**3:
+    if storage_paths is None and audit['disk_free_bytes'] < 25 * 1024**3:
         audit['errors'].append('disk_below_25_gib_budget')
     if expected_packages is not None and (set(expected_packages) != set(PACKAGES)
                                          or expected_packages != audit['packages']):
         audit['errors'].append('dependency_freeze_missing_or_drift')
+    model_metadata = {}
     if model_access:
         try:
             from huggingface_hub import HfApi
             for name,(model_id,revision) in MODELS.items():
-                info = HfApi().model_info(model_id, revision=revision)
+                info = HfApi().model_info(model_id, revision=revision, **({'files_metadata': True} if storage_paths else {}))
+                model_metadata[name] = info
                 audit['models'][name] = {'id': model_id, 'revision': info.sha, 'access': info.sha == revision}
             if not all(model['access'] for model in audit['models'].values()):
                 audit['errors'].append('model_revision_drift')
@@ -157,6 +162,10 @@ def runtime_audit(*, model_access: bool = False, expected_packages: dict | None 
             audit['errors'].append('model_access_' + type(exc).__name__)
     else:
         audit['errors'].append('model_access_not_checked')
+    if storage_paths is not None:
+        from scripts.storage_preflight import audit_storage
+        audit['storage_audit'] = audit_storage(model_metadata, *storage_paths)
+        audit['errors'].extend(audit['storage_audit']['errors'])
     audit['ready_for_inference'] = not audit['errors']
     return audit
 
@@ -319,7 +328,7 @@ def execute(plan: dict, root: Path, *, transport=run_ui_request) -> dict:
     from src.factory import PipelineConfig,build_pipeline
     from PIL import Image
     config=PipelineConfig(story_backend='qwen',image_backend='sdxl',story_device='cuda:0',image_device='cuda:1',
-                          output_dir=root/'render',cache_dir='/kaggle/working/hf_cache',max_retries=2,base_seed=42)
+                          output_dir=root/'render',cache_dir=str(MODEL_CACHE_DIR),max_retries=2,base_seed=42)
     started=perf_counter()
     response=None;error_category=None
     with observe(root) as state:
@@ -368,7 +377,8 @@ def main(argv=None) -> int:
         if args.execute_approved and (not plan or not plan['gpu_execution_approved'] or not plan['rights_confirmed']):
             raise ValueError('Explicit frozen execution and rights approval required')
         audit=runtime_audit(model_access=args.check_model_access,
-                            expected_packages=plan['expected_packages'] if plan else None)
+                            expected_packages=plan['expected_packages'] if plan else None,
+                            storage_paths=(MODEL_CACHE_DIR, root))
         write_json(root/'runtime_audit.json',audit)
         write_json(root/'session_manifest.json',{'source_commit':source_commit(),'execution_requested':args.execute_approved,
                     'model_generate_count':'not_available','pipeline_budget':1,'qwen_invocation_budget':3,

@@ -124,7 +124,7 @@ def frozen_plan(payload):
     from src.story_generator.repair_prompts import build_repair_messages
     from src.storyboard.validator import ValidationIssue
     root=harness.ROOT
-    names={'app.py','scripts/real_e2e_smoke.py','src/factory.py','src/configuration.py',
+    names={'app.py','scripts/storage_preflight.py','scripts/real_e2e_smoke.py','src/factory.py','src/configuration.py',
            'src/pipeline.py','src/pipeline_adapters.py','configs/settings.yaml'}
     names.update(str(p.relative_to(root)) for p in root.glob('requirements*.txt'))
     names.update(str(p.relative_to(root)) for folder in ['src/story_generator','src/storyboard',
