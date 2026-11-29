@@ -1,5 +1,7 @@
 # System audit và release gates — 29/11/2026
 
+**Cập nhật 30/11/2026 — TECHNICAL_GPU_E2E_PASS / SEMANTIC_ACCEPTANCE_FAIL:** một execution Qwen + SDXL thật đã tạo đủ ảnh, panels, comic và localhost Gradio download; nội dung cáo bị dịch thành cow/cattle. Chưa nghiệm thu nội dung, chưa release. [Gate mới](character_consistency_gate.md) chỉ kiểm thử CPU, chưa GPU rerun. Các audit 29/11 bên dưới là lịch sử; không coi chúng hoặc CPU tests là quality acceptance.
+
 Trạng thái kiểm tra 29/11/2026: **REAL AI INTEGRATION IMPLEMENTED — GPU E2E NOT YET VERIFIED**. CI và phần mềm CPU không thay thế việc chạy GPU.
 Không tạo release tag từ checklist này. Các PR #44/#45 đã merge là mốc tích hợp code, **không** phải chứng nhận bản phát hành cuối.
 

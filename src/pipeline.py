@@ -6,6 +6,7 @@ from typing import Protocol
 
 from src.image_generator.schemas import GeneratedImage, ScenePrompt
 from src.storyboard.schema import Storyboard
+from src.storyboard.character_consistency import CharacterConsistencyError, check_character_consistency
 
 
 class StoryStage(Protocol):
@@ -104,6 +105,10 @@ class ComicPipeline:
         if builder_input.model_dump() != storyboard.model_dump():
             raise PipelineContractError("prompts", "PromptBuilder đã mutate Storyboard input.")
         _check_indexed_list(prompts, ScenePrompt, "prompts")
+
+        semantic_report = check_character_consistency(summary, storyboard, prompts)
+        if semantic_report.blocked:
+            raise CharacterConsistencyError(semantic_report)
 
         images = self._image_generator.generate(list(prompts))
         _check_indexed_list(images, GeneratedImage, "images")

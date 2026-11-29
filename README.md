@@ -8,6 +8,8 @@ Comic Generation là đồ án xây dựng hệ thống chuyển một đoạn t
 
 **Trạng thái audit ngày 29/11/2026 (source và CPU tests, không chạy lại GPU):** CPU mock pipeline và Gradio UI demo đã có trên `main`; Qwen story + CPU mock image có một GPU integration smoke được ghi nhận. Offline Evaluation Harness đã merge qua [PR #33](https://github.com/trannam1084/comic-generation/pull/33); Gradio UI đã merge qua [PR #27](https://github.com/trannam1084/comic-generation/pull/27). [PR #20](https://github.com/trannam1084/comic-generation/pull/20) đã đóng **không merge**, nên không coi dataset/rubric ở PR này là chức năng trên `main`. [PR #44](https://github.com/trannam1084/comic-generation/pull/44) đã merge phần wiring Qwen + SDXL và ba chế độ UI; chưa nghiệm thu GPU end-to-end với ảnh diffusion thực. PR #45 (hardening CUDA/SDXL/Gradio, provenance và regression tests) đã merge vào `main`; GitHub CPU CI trên commit PR #45 PASS. **REAL AI INTEGRATION IMPLEMENTED — GPU E2E NOT YET VERIFIED**.
 
+**Cập nhật 30/11/2026:** GPU execution v2 tại source `e99a2db` đã chạy thật Qwen → bốn ảnh SDXL → Renderer → Gradio localhost: **TECHNICAL_GPU_E2E_PASS**, nhưng **SEMANTIC_ACCEPTANCE_FAIL** vì English prompts dùng cow/cattle thay cho cáo. Không nghiệm thu chất lượng nội dung hoặc release. Bản sửa hiện tại thêm [gate đối chiếu nhân vật trước SDXL](docs/character_consistency_gate.md), mới kiểm thử CPU, chưa có GPU rerun; không tự repair semantic hoặc kết luận semantic PASS khi rule abstain.
+
 ## 2. Kiến trúc hệ thống
 
 ```text
