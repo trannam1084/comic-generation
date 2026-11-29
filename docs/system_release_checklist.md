@@ -72,3 +72,7 @@ invalid dừng trước model load.
 CPU success không xác nhận VRAM hai T4, diffusion quality, character consistency,
 semantic correctness hoặc production readiness. Chưa hỗ trợ một GPU cùng hai models,
 automatic offload hoặc multi-user production serving.
+
+## Master handover preparation
+
+Đã bổ sung công cụ `scripts/real_e2e_smoke.py` và synthetic CPU tests để giữ raw/feedback/history, bốn source images, Gradio download và whitelist ZIP. Đây là công cụ chuẩn bị, không phải kết quả GPU. Theo dõi [harness/deployment](gpu_e2e_handover.md) và [release candidate chưa phát hành](release_candidate.md). Issue #2 được đóng theo evidence LLM lịch sử; #4/#9/#12/#13 vẫn cần xử lý các gate còn thiếu. Report draft DOCX/PDF giữ ngoài Git, không phải báo cáo chính thức.

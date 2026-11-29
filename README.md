@@ -276,3 +276,5 @@ Ownership và phối hợp review được mô tả trong [CONTRIBUTING.md](CONT
 - Thực nghiệm và tái lập: [Kaggle workflow](docs/kaggle_workflow.md), [offline evaluation](docs/evaluation_workflow.md).
 
 Mã nguồn repository sử dụng [MIT License](LICENSE). Model, dataset, tài liệu tham khảo và font có điều kiện sử dụng riêng; xem [font provenance](assets/fonts/PROVENANCE.md) và [font license](assets/fonts/OFL.txt). MIT của repository không thay thế quyền sử dụng các tài sản bên ngoài. Legacy scripts được giữ ngoài pipeline; không phân phối chúng hoặc dữ liệu chưa được xác minh quyền sử dụng.
+
+Công cụ chuẩn bị nghiệm thu: [GPU E2E handoff](docs/gpu_e2e_handover.md) và [release candidate](docs/release_candidate.md). `scripts/real_e2e_smoke.py` mặc định chỉ preflight, không inference; actual GPU run cần frozen plan và phê duyệt riêng. Các tài liệu này không xác nhận GPU E2E hoặc phát hành đã hoàn tất.
