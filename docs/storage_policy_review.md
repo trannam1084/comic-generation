@@ -124,3 +124,42 @@ có storage plan đáp ứng gate; budget sau đó mới là một request 1800 
 Xem [Kaggle workflow](kaggle_workflow.md), [evidence handoff](gpu_e2e_handover.md)
 và [release gates](system_release_checklist.md). Report/album permissions và
 human visual review tiếp tục là điều kiện riêng, không tự mở qua CPU CI.
+
+## Review follow-up trên PR #50
+
+- Xet phải được cấu hình **khi khởi động process**, trước import Hub/Gradio/
+  Transformers. Ví dụ dưới đây là hướng dẫn cho lượt đã được phê duyệt, chưa
+  được chạy trên worker trong task CPU này:
+
+  ```bash
+  HF_HUB_DISABLE_XET=1 python scripts/real_e2e_smoke.py \
+    --output-root /PRIVATE/PREFLIGHT_OUTPUT --check-model-access
+  ```
+
+  Không gọi `os.environ[...] = '1'` sau khi Hub đã import để giả là đã tắt Xet;
+  không reload module/monkeypatch constants để vượt gate. Subprocess CPU dùng
+  Hub thật kiểm tra cả flag đặt trước import và flag đặt quá muộn. CLI không tự
+  sửa environment của worker; notebook approval cuối phải truyền flag trước
+  khi khởi động Python subprocess. CPU Hub version được ghi riêng, không coi
+  đó là bằng chứng đã test lại worker v2.
+- Một `MODEL_CACHE_DIR` dùng chung giữa preflight và production execution;
+  factory chuyển nguyên path này vào cả Qwen và SDXL. Python temp lấy từ
+  `tempfile.gettempdir()`; Gradio temp lấy trực tiếp public
+  `gradio.utils.get_upload_folder()`, gồm fallback khi environment là chuỗi
+  rỗng. Render target `<session>/render` phải thuộc cùng writable filesystem
+  với output/evidence đã budget; khác mount thì chặn, không âm thầm bỏ qua.
+- Audit ghi exact target, existing ancestor, `target_exists` và `precheck_only`.
+  Quyền ghi của ancestor không chứng minh target tương lai sẽ tạo thành công.
+  Symlink/mount/quota có thể đổi sau kiểm tra; đây **không phải reservation hay
+  atomic security boundary**. Những thiếu hụt đo được bị chặn trước factory/
+  download. Lỗi IO/ENOSPC phát sinh sau precheck vẫn phải dừng, giữ partial
+  evidence và không retry/fallback; không tuyên bố loại bỏ mọi race.
+- PR #49 là tài liệu quyết định trước engineering; các yêu cầu chính đã được
+  giữ trong tài liệu này. Có thể đóng PR #49 dưới dạng superseded **sau khi**
+  PR #50 merge; hiện không tự đóng hoặc merge hai PR.
+- Approval dùng PR HEAD chỉ là candidate. Sau review/merge phải freeze lại
+  **exact main/release SHA**, kiểm tra các dependency bytes tại SHA đó, tạo
+  hashes notebook/plan mới và chạy CI ở release commit. Không lấy SHA merge
+  dự đoán hoặc PR CI làm bằng chứng release. Không tự bật approval flags.
+
+Phương án môi trường và chi phí khảo sát: [GPU environment options](gpu_environment_options.md).

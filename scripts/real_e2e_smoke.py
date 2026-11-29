@@ -32,6 +32,7 @@ MODELS = {'qwen': ('Qwen/Qwen2.5-3B-Instruct', 'aa8e72537993ba99e69dfaafa59ed015
           'sdxl': ('Lykon/dreamshaper-xl-v2-turbo', 'f70ad5bce436c640d23fc02cd0a6ccc787280b6e')}
 HEX40 = re.compile(r'[0-9a-f]{40}')
 HEX64 = re.compile(r'[0-9a-f]{64}')
+MODEL_CACHE_DIR = Path('/kaggle/working/hf_cache')
 
 
 def sha(data: bytes) -> str:
@@ -327,7 +328,7 @@ def execute(plan: dict, root: Path, *, transport=run_ui_request) -> dict:
     from src.factory import PipelineConfig,build_pipeline
     from PIL import Image
     config=PipelineConfig(story_backend='qwen',image_backend='sdxl',story_device='cuda:0',image_device='cuda:1',
-                          output_dir=root/'render',cache_dir='/kaggle/working/hf_cache',max_retries=2,base_seed=42)
+                          output_dir=root/'render',cache_dir=str(MODEL_CACHE_DIR),max_retries=2,base_seed=42)
     started=perf_counter()
     response=None;error_category=None
     with observe(root) as state:
@@ -377,7 +378,7 @@ def main(argv=None) -> int:
             raise ValueError('Explicit frozen execution and rights approval required')
         audit=runtime_audit(model_access=args.check_model_access,
                             expected_packages=plan['expected_packages'] if plan else None,
-                            storage_paths=(Path('/kaggle/working/hf_cache'), root))
+                            storage_paths=(MODEL_CACHE_DIR, root))
         write_json(root/'runtime_audit.json',audit)
         write_json(root/'session_manifest.json',{'source_commit':source_commit(),'execution_requested':args.execute_approved,
                     'model_generate_count':'not_available','pipeline_budget':1,'qwen_invocation_budget':3,

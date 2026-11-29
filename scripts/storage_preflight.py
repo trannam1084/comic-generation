@@ -86,7 +86,8 @@ def probe_target(raw: Path | str) -> dict:
     readonly = bool(os.statvfs(ancestor).f_flag & os.ST_RDONLY) if hasattr(os, 'statvfs') else None
     if readonly is None:
         raise ValueError('Filesystem writability not available')
-    return {'path': str(path), 'st_dev': st.st_dev,
+    return {'path': str(path), 'existing_ancestor': str(ancestor),
+            'target_exists': path.exists(), 'precheck_only': True, 'st_dev': st.st_dev,
             'free_bytes': byte_count(shutil.disk_usage(ancestor).free),
             'writable': not readonly and os.access(ancestor, os.W_OK | os.X_OK)}
 
@@ -145,12 +146,19 @@ def audit_storage(models: dict, cache_dir: Path, output_root: Path) -> dict:
     try:
         sizes = payload_sizes(models)
         # Both concrete backends receive cache_dir explicitly; Hub defaults cannot split them.
-        gradio_temp = Path(os.environ.get('GRADIO_TEMP_DIR', str(Path(gettempdir()) / 'gradio')))
+        from gradio.utils import get_upload_folder
+        gradio_temp = Path(get_upload_folder())
         paths = {'qwen_cache': cache_dir, 'sdxl_cache': cache_dir,
                  'output': output_root, 'temp': Path(gettempdir()), 'gradio_temp': gradio_temp}
         probes = {role: probe_target(path) for role, path in paths.items()}
+        render_target = probe_target(output_root / 'render')
+        if (render_target['st_dev'] != probes['output']['st_dev']
+                or not render_target['writable']):
+            raise ValueError('Render target is outside the budgeted writable output filesystem')
         effective = import_module('huggingface_hub.constants').HF_HUB_DISABLE_XET
-        return evaluate_storage(probes, sizes, xet_disabled=effective)
+        result = evaluate_storage(probes, sizes, xet_disabled=effective)
+        result.update(targets=probes, render_target=render_target, precheck_only=True)
+        return result
     except (ValueError, TypeError, AttributeError, OSError, ImportError, OverflowError):
         return {'policy_version': POLICY_VERSION, 'ready': False, 'status': 'BLOCKED',
                 'errors': ['storage_evidence_incomplete'], 'filesystems': []}

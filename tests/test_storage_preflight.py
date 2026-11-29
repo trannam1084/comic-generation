@@ -182,3 +182,118 @@ def test_real_cli_storage_failure_stops_before_factory_or_download(tmp_path, mon
         '--plan-sha256', '0'*64, '--check-model-access', '--execute-approved']) == 2
     outcome = json.loads(next(tmp_path.glob('*/outcome.json')).read_text())
     assert outcome['gpu_e2e_pass'] is False
+
+
+def test_empty_gradio_temp_matches_real_production_default(tmp_path, monkeypatch):
+    from gradio.utils import get_upload_folder
+    monkeypatch.setenv('GRADIO_TEMP_DIR', '')
+    monkeypatch.setattr(storage, 'import_module', lambda _: NS(HF_HUB_DISABLE_XET=True))
+    monkeypatch.setattr(storage.shutil, 'disk_usage', lambda _: NS(free=40 * storage.GIB))
+    report = storage.audit_storage(inventory(), tmp_path / 'cache', tmp_path / 'out')
+    assert report['ready']
+    assert report['targets']['gradio_temp']['path'] == str(Path(get_upload_folder()).resolve())
+
+
+@pytest.mark.parametrize('early_flag', ['1', '0'])
+def test_real_hub_flag_is_frozen_at_import_time_in_CPU_subprocess(early_flag):
+    import os
+    import subprocess
+    env = dict(os.environ, HF_HUB_DISABLE_XET=early_flag,
+               GRADIO_ANALYTICS_ENABLED='False', HF_HUB_OFFLINE='1')
+    code = '''
+import json, os, sys
+import huggingface_hub.constants as constants
+before = constants.HF_HUB_DISABLE_XET
+os.environ['HF_HUB_DISABLE_XET'] = '1'
+print(json.dumps({'before': before, 'after': constants.HF_HUB_DISABLE_XET,
+                  'GPU_libraries': [m for m in ('torch','transformers','diffusers') if m in sys.modules]}))
+'''
+    result = subprocess.run([sys.executable, '-c', code], env=env, check=True,
+                            capture_output=True, text=True, timeout=30)
+    values = json.loads(result.stdout)
+    assert values['before'] is (early_flag == '1')
+    assert values['after'] is values['before']
+    assert values['GPU_libraries'] == []
+
+
+def test_actual_gradio_and_python_temp_paths_are_audited(tmp_path, monkeypatch):
+    from gradio.utils import get_upload_folder
+    import tempfile
+    target = tmp_path / 'gradio_uploads'
+    monkeypatch.setenv('GRADIO_TEMP_DIR', str(target))
+    monkeypatch.setattr(storage, 'import_module', lambda _: NS(HF_HUB_DISABLE_XET=True))
+    monkeypatch.setattr(storage.shutil, 'disk_usage', lambda _: NS(free=40 * storage.GIB))
+    report = storage.audit_storage(inventory(), tmp_path / 'cache', tmp_path / 'out')
+    assert report['ready']
+    assert report['targets']['gradio_temp']['path'] == str(Path(get_upload_folder()).resolve())
+    assert report['targets']['temp']['path'] == str(Path(tempfile.gettempdir()).resolve())
+    assert report['render_target']['path'] == str(tmp_path / 'out' / 'render')
+    assert not target.exists() and not (tmp_path / 'cache').exists()
+
+
+def test_output_and_render_mount_difference_is_not_silently_excluded(tmp_path, monkeypatch):
+    original = storage.probe_target
+    def probe(path):
+        observed = original(path)
+        if Path(path).name == 'render': observed['st_dev'] += 1
+        return observed
+    monkeypatch.setattr(storage, 'probe_target', probe)
+    monkeypatch.setattr(storage, 'import_module', lambda _: NS(HF_HUB_DISABLE_XET=True))
+    report = storage.audit_storage(inventory(), tmp_path / 'cache', tmp_path / 'out')
+    assert report['status'] == 'BLOCKED' and not report['ready']
+
+
+def test_new_target_ancestor_is_labeled_as_precheck_not_a_reservation(tmp_path):
+    target = tmp_path / 'not_yet_created'
+    observed = storage.probe_target(target)
+    assert observed['target_exists'] is False
+    assert observed['existing_ancestor'] == str(tmp_path)
+    assert observed['precheck_only'] is True
+
+
+def test_factory_Qwen_and_SDXL_cache_paths_match_harness_observation(tmp_path, monkeypatch):
+    from src.factory import build_pipeline, PipelineConfig
+    from src.story_generator import qwen_backend
+    from src.image_generator import sdxl_generator
+    captured = {}
+    class CaptureQwen(qwen_backend.QwenStoryBackend):
+        def __init__(self, **kwargs):
+            captured['qwen'] = kwargs['cache_dir']
+            super().__init__(**kwargs)
+    monkeypatch.setattr(qwen_backend, 'QwenStoryBackend', CaptureQwen)
+    monkeypatch.setattr(sdxl_generator, 'SDXLImageGenerator',
+                        lambda config: captured.update(sdxl=str(config.cache_dir)) or object())
+    def forbidden_loader(**kwargs): pytest.fail('No loading during factory build')
+    config = PipelineConfig(story_backend='qwen', image_backend='sdxl', story_device='cuda:0',
+        image_device='cuda:1', cache_dir=str(harness.MODEL_CACHE_DIR), output_dir=tmp_path / 'render')
+    build_pipeline(config, qwen_loader=forbidden_loader)
+    assert captured['qwen'] == captured['sdxl'] == str(harness.MODEL_CACHE_DIR)
+
+
+@pytest.mark.parametrize('role', ['qwen_cache', 'sdxl_cache', 'output', 'temp', 'gradio_temp'])
+def test_actual_insufficient_target_blocks_real_cli_before_download(tmp_path, monkeypatch, role):
+    monkeypatch.setattr(harness, 'MODEL_CACHE_DIR', tmp_path / 'cache')
+    from gradio.utils import get_upload_folder  # Load real CPU package before synthetic Hub injection.
+    models = inventory()
+    versions = {name: 'synthetic' for name in harness.PACKAGES}
+    monkeypatch.setattr(harness, 'validate_plan', lambda *_: {
+        'gpu_execution_approved': True, 'rights_confirmed': True, 'expected_packages': versions})
+    monkeypatch.setattr(harness.metadata, 'version', lambda _: 'synthetic')
+    monkeypatch.setattr(harness.shutil, 'disk_usage', lambda _: NS(free=40 * storage.GIB))
+    monkeypatch.setattr(harness, 'import_module', lambda _: NS(cuda=NS(is_available=lambda: True,
+        device_count=lambda: 2, get_device_properties=lambda _: NS(name='Tesla T4', total_memory=1))))
+    monkeypatch.setitem(sys.modules, 'huggingface_hub', NS(HfApi=lambda: NS(model_info=lambda model_id, **kw:
+        models['qwen' if model_id == storage.MODELS['qwen'][0] else 'sdxl'])))
+    monkeypatch.setattr(storage, 'import_module', lambda _: NS(HF_HUB_DISABLE_XET=True))
+    original = storage.evaluate_storage
+    def constrained(probes, sizes, *, xet_disabled):
+        probes = deepcopy(probes)
+        probes[role].update(st_dev=999999, free_bytes=1)
+        return original(probes, sizes, xet_disabled=xet_disabled)
+    monkeypatch.setattr(storage, 'evaluate_storage', constrained)
+    monkeypatch.setattr(harness, 'execute', lambda *_: pytest.fail('No factory/download allowed'))
+    assert harness.main(['--output-root', str(tmp_path), '--plan', 'synthetic.json',
+        '--plan-sha256', '0'*64, '--check-model-access', '--execute-approved']) == 2
+    audit = json.loads(next(tmp_path.glob('*/runtime_audit.json')).read_text())
+    assert audit['errors'] == ['insufficient_storage_on_target_filesystem']
+    assert audit['storage_audit']['status'] == 'BLOCKED'
