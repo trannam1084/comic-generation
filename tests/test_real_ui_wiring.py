@@ -62,6 +62,47 @@ def test_app_real_pipeline_uses_explicit_config(monkeypatch):
     assert (config.story_backend, config.image_backend) == ("qwen", "sdxl")
     assert (config.resolved_story_device, config.resolved_image_device) == ("cuda:0", "cuda:1")
     assert config.max_retries == 2
+    assert config.resolved_cache_dir is None
+
+
+def test_real_factory_forwards_cache_dir_to_both_qwen_and_sdxl(monkeypatch, tmp_path):
+    cache_path = tmp_path / "unified_hf_cache"
+    sdxl_configs = []
+    original_init = SDXLImageGenerator.__init__
+
+    def spy_sdxl(self, config=None, **kwargs):
+        sdxl_configs.append(config)
+        return original_init(self, config, **kwargs)
+
+    monkeypatch.setattr(SDXLImageGenerator, "__init__", spy_sdxl)
+    cfg = PipelineConfig(
+        story_backend="qwen",
+        story_device="cuda:0",
+        image_backend="sdxl",
+        image_device="cuda:1",
+        output_dir=tmp_path / "out",
+        cache_dir=cache_path,
+    )
+    build_pipeline(cfg)
+    assert len(sdxl_configs) == 1
+    assert sdxl_configs[0].cache_dir == str(cache_path.resolve())
+    assert sdxl_configs[0].device == "cuda:1"
+
+    sdxl_only_cfg = PipelineConfig(
+        image_backend="sdxl",
+        image_device="cuda:0",
+        output_dir=tmp_path / "out2",
+        cache_dir=cache_path,
+    )
+    build_pipeline(sdxl_only_cfg)
+    assert len(sdxl_configs) == 2
+    assert sdxl_configs[1].cache_dir == str(cache_path.resolve())
+
+    captured = []
+    monkeypatch.setattr(app, "build_pipeline", lambda c: captured.append(c) or object())
+    _, real_cfg = app.build_real_pipeline(cache_dir=cache_path)
+    assert captured == [real_cfg]
+    assert real_cfg.resolved_cache_dir == str(cache_path.resolve())
 
 
 def test_real_runtime_fails_without_cuda(monkeypatch):

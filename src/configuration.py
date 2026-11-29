@@ -70,8 +70,8 @@ class PipelineConfig:
         _path(self.output_dir, 'output_dir')
         if self.cache_dir is not None:
             _path(self.cache_dir, 'cache_dir')
-            if self.story_backend != 'qwen':
-                raise ValueError('cache_dir chỉ áp dụng cho qwen; không silently ignore trong mock mode.')
+            if self.story_backend != 'qwen' and self.image_backend != 'sdxl':
+                raise ValueError('cache_dir chỉ áp dụng cho backend thật (qwen/sdxl); không silently ignore trong mock mode.')
 
     @property
     def resolved_story_device(self) -> str:
