@@ -1,5 +1,7 @@
 # Ba chế độ Comic Generation và kiểm chứng AI thật
 
+**Cập nhật 30/11/2026 — TECHNICAL_GPU_E2E_PASS / SEMANTIC_ACCEPTANCE_FAIL:** một execution Qwen + SDXL thật đã tạo đủ ảnh, panels, comic và localhost Gradio download; nội dung cáo bị dịch thành cow/cattle. Chưa nghiệm thu nội dung, chưa release. [Gate mới](character_consistency_gate.md) chỉ kiểm thử CPU, chưa GPU rerun. Các audit 29/11 bên dưới là lịch sử; không coi chúng hoặc CPU tests là quality acceptance.
+
 **REAL AI INTEGRATION IMPLEMENTED — GPU E2E NOT YET VERIFIED**
 
 PR #44 đã merge vào main tại `32fe9fc43cff99475f0d00bc99199b06676f5b21`.

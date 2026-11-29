@@ -272,7 +272,14 @@ def observe(output: Path):
     pipeline_original=ComicPipeline.generate
     def pipeline(self,*args,**kwargs):
         guard('pipeline',1)
-        result=pipeline_original(self,*args,**kwargs)
+        try:
+            result=pipeline_original(self,*args,**kwargs)
+        except Exception as exc:
+            from src.storyboard.character_consistency import CharacterConsistencyError
+            if isinstance(exc, CharacterConsistencyError):
+                state['semantic_gate_blocked'] = True
+                save('semantic_gate.json', exc.report.model_dump(mode='json'))
+            raise
         state['comic_result']=result
         save('accepted_storyboard.json',result.storyboard.model_dump(mode='json'))
         save('scene_prompts.json',[vars(p) for p in result.prompts]);return result
@@ -291,7 +298,8 @@ def create_archive(root: Path) -> Path:
     if target.exists():
         raise FileExistsError('Evidence archive already exists; never overwrite')
     allowed = {'session_manifest.json','runtime_audit.json','approval.json','outcome.json','controller_result.json',
-               'controller_failure.json','accepted_storyboard.json','scene_prompts.json','timing_summary.json'}
+               'controller_failure.json','accepted_storyboard.json','scene_prompts.json','timing_summary.json',
+               'semantic_gate.json'}
     members=[]
     for path in root.rglob('*'):
         if not path.is_file():continue
@@ -348,8 +356,14 @@ def execute(plan: dict, root: Path, *, transport=run_ui_request) -> dict:
         try:
             pipeline=build_pipeline(config)
             response=transport(pipeline,plan['original_summary'],config.output_root)
-        except Exception as exc:error_category=type(exc).__name__
+        except Exception as exc:
+            error_category=type(exc).__name__
+            from src.storyboard.character_consistency import CharacterConsistencyError
+            if isinstance(exc, CharacterConsistencyError):
+                write_json(root/'semantic_gate.json', exc.report.model_dump(mode='json'))
     result=state['comic_result'];controller=state['controller_result']
+    if state.get('semantic_gate_blocked'):
+        error_category = 'CharacterConsistencyError'
     success=(response is not None and result is not None and controller is not None and not state['observation_errors']
              and all(c['metadata_verified'] for c in state['backend_calls'])
              and controller.status in {'accepted_initial','accepted_after_repair'}

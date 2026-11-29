@@ -9,12 +9,13 @@ original summary
   → RepairStoryStageAdapter → BoundedRepairController → MockStoryBackend
   → Shared Storyboard
   → LegacyPromptBuilderAdapter → PromptBuilder TV2
+  → limited character-consistency gate (block or not_checked)
   → ImageStageAdapter → MockImageGenerator.generate_all
   → ComicPanel[4] (scene index + caption + GeneratedImage)
   → RenderStageAdapter → ComicRenderer.render → save → comic.png
 ```
 
-Story/Repair prompts, Qwen backend, deterministic validator, Shared Schema và semantic reviewers giữ nguyên. Semantic verdict không tham gia acceptance/automatic repair. Pipeline stage được gọi tối đa một lần; bên trong StoryStage, production controller có bounded generation attempts theo explicit retry configuration. Không thêm outer retry/fallback.
+Story/Repair prompts, Qwen backend, deterministic validator, Shared Schema và semantic reviewers giữ nguyên. LLM semantic reviewer verdict không tham gia acceptance/automatic repair. Gate quy tắc hẹp [character consistency](character_consistency_gate.md) có thể block trước image stage khi có mâu thuẫn subject Việt–Anh rõ ràng; không có issues vẫn là semantic not_checked, không sửa controller. Pipeline stage được gọi tối đa một lần; bên trong StoryStage, production controller có bounded generation attempts theo explicit retry configuration. Không thêm outer retry/fallback.
 
 ## 2. Shared interfaces và public API
 
