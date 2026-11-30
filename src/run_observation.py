@@ -192,6 +192,13 @@ class RunRecorder:
     def event(self, kind, data):
         if kind == "configuration":
             self.data["configuration"] = data
+        elif kind == "language_advisory":
+            gate = self.data["gates"].get("language", {})
+            if gate.get("status") == "uncertain" and gate.get("execution_state") == "completed":
+                gate["strict_policy_blocked"] = gate.get("blocked", False)
+                gate["blocked"] = False
+                gate["status"] = "uncertain_advisory"
+                gate["operator_override"] = True
         elif kind == "sdxl_generate":
             self.data["sdxl_generate_invocations"] += 1
         elif kind == "sdxl_call":
