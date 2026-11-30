@@ -87,13 +87,14 @@ class ComicPipeline:
         prompt_builder: PromptStage,
         image_generator: ImageStage,
         renderer: RenderStage,
-        *, enforce_english: bool = False, provenance: dict | None = None,
+        *, enforce_english: bool = False, allow_uncertain_language: bool = False, provenance: dict | None = None,
     ) -> None:
         self._story_generator = story_generator
         self._prompt_builder = prompt_builder
         self._image_generator = image_generator
         self._renderer = renderer
         self._enforce_english = enforce_english
+        self._allow_uncertain_language = allow_uncertain_language
         self._provenance = provenance or {}
 
     def generate(self, summary: str) -> ComicResult:
@@ -124,7 +125,12 @@ class ComicPipeline:
         if self._enforce_english:
             language_report = observe_gate("language", check_storyboard_text, storyboard, prompts)
             if language_report.blocked:
-                raise VisualTextPolicyError(language_report)
+                if language_report.status == "uncertain" and self._allow_uncertain_language:
+                    # Explicit operational opt-in: uncertain is not a proof of English.
+                    # Unsupported remains a hard block. Keep audit of this decision.
+                    record_event("language_advisory", {"reason": "operator_opt_in_uncertain", "policy_status": "uncertain"})
+                else:
+                    raise VisualTextPolicyError(language_report)
 
         images = self._image_generator.generate(list(prompts))
         _check_indexed_list(images, GeneratedImage, "images")
