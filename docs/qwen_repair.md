@@ -87,7 +87,7 @@ Kết quả local Task 09C.2: 84 repair prompt/backend tests PASS; 297 existing 
 
 ## Grounded array repair v1.2
 
-Factory Qwen dùng `character_grounded`: story `storyboard-v1.2-character-grounded-001`,
+Grounded v1.2 dùng story `storyboard-v1.2-character-grounded-001`,
 repair `storyboard-repair-v1.2-character-grounded-001`. Lời yêu cầu nhấn mạnh scene
 characters là JSON array kể cả một ID, phân biệt catalog objects với scene ID strings,
 và yêu cầu regenerate toàn bộ Storyboard khi `list_type`/schema error. Xem
@@ -95,3 +95,12 @@ và yêu cầu regenerate toàn bộ Storyboard khi `list_type`/schema error. Xe
 Controller, raw preservation, strict schema, hai retries và semantic gate giữ nguyên;
 không convert strings sang lists. Scripted CPU repairs chứng minh wiring; chưa là bằng
 chứng model tự sửa được lỗi array. Schema PASS không phải semantic hoặc GPU E2E PASS.
+
+## Current grounded v1.3
+
+Factory Qwen chọn `storyboard-v1.3-character-grounded-001` và
+`storyboard-repair-v1.3-character-grounded-001`. Array instructions vẫn giữ nguyên;
+ending reminder dẫn xuất từ original_summary, không lấy failed candidate làm nguồn.
+Prompt yêu cầu một visible moment với actor/action/prop/relationship và ending đúng nguồn.
+[Content checks](level_b_content_quality.md) nằm sau controller: nếu block thì dừng,
+không chuyển thành SCHEMA_VIOLATION và không gọi repair thêm. Chưa có GPU evidence cho v1.3.

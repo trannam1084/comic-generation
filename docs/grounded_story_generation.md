@@ -14,7 +14,8 @@ Grounding v1.1 hướng vào **request gửi Qwen**, không chỉnh candidate tr
 |---|---|---|
 | Historical `baseline` | storyboard-v1.0-baseline-001 | storyboard-repair-v1.0-deterministic-001 |
 | Historical `character_grounded` v1.1 | storyboard-v1.1-character-grounded-001 | storyboard-repair-v1.1-character-grounded-001 |
-| Current `character_grounded` v1.2 | storyboard-v1.2-character-grounded-001 | storyboard-repair-v1.2-character-grounded-001 |
+| Historical `character_grounded` v1.2 | storyboard-v1.2-character-grounded-001 | storyboard-repair-v1.2-character-grounded-001 |
+| Current `character_grounded` v1.3 | storyboard-v1.3-character-grounded-001 | storyboard-repair-v1.3-character-grounded-001 |
 
 - `QwenStoryBackend()` trực tiếp vẫn mặc định baseline để giữ API và historical hashes. Chọn rõ `prompt_profile="character_grounded"` để dùng profile mới.
 - `build_pipeline(config)` chọn character_grounded khi config.story_backend=qwen, gồm initial và repair trên **cùng backend/runtime**. CPU mock mặc định không đổi.
@@ -99,4 +100,19 @@ và [kế hoạch nghiệm thu chưa được phép chạy](grounded_array_accep
 Phân biệt ba mức: schema acceptance (JSON/schema/exact summary), semantic acceptance
 (nội dung cần đối chiếu và review thủ công), GPU E2E (ảnh SDXL/renderer/Gradio thật có evidence).
 Lượt v1.1 này không đạt schema acceptance, chưa đến semantic gate, có 0 SDXL calls;
-không có ảnh để điền rubric. V1.2 **CPU-tested only; GPU NOT RUN**.
+không có ảnh để điền rubric. Ở thời điểm PR #54, v1.2 chưa chạy GPU. Lượt sau trên merge `31497fab` đã technical PASS (1 initial + 1 repair, 4 SDXL), nhưng nội dung còn pending human review; không suy ra semantic PASS.
+
+## Level B v1.3 — một PR chất lượng nội dung
+
+V1.2 GPU ZIP SHA `4815d2324571df75e3e5d6babf46dffa667f8e74c889d889d71fb35825adcfcd`
+đã có đủ ảnh/renderer/Gradio. Ending chưa được thể hiện và references scenes1–3 rỗng;
+đây là lỗi có từ raw Qwen, không phải renderer. V1.3 thêm reminder exact ending span
+chỉ từ independent input cho các cue literal gratitude/sharing, cùng instructions về
+actor/action/prop/spatial relationship và catalog visuals chỉ mô tả ngoại hình ổn định.
+Đây không phải expected Storyboard, human labels hay lời giải hardcode.
+
+[Limited content gate](level_b_content_quality.md) chạy sau contradiction gate cũ,
+trước Image Generation: chặn missing reference nếu catalog/subjects ghép duy nhất và
+đảo helper/recipient trong profile literal rõ; ambiguity abstain. Thiếu cue ending chỉ
+là advisory để tránh gán sai paraphrase. Không thêm semantic-triggered repair, không
+đổi Schema hoặc số calls. V1.3 **CPU-tested only, GPU NOT RUN**; cần approval mới sau merge.

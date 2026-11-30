@@ -3,13 +3,34 @@
 import json
 
 from .character_grounding import derive_character_grounding
+from src.storyboard.content_consistency import derive_ending_grounding
 from .prompts import PROMPT_VERSION, build_story_messages
 from .repair import RepairFeedback
 from .repair_prompts import REPAIR_PROMPT_VERSION, build_repair_messages
 
-GROUNDED_PROMPT_VERSION = "storyboard-v1.2-character-grounded-001"
-GROUNDED_REPAIR_PROMPT_VERSION = "storyboard-repair-v1.2-character-grounded-001"
+GROUNDED_PROMPT_VERSION = "storyboard-v1.3-character-grounded-001"
+GROUNDED_REPAIR_PROMPT_VERSION = "storyboard-repair-v1.3-character-grounded-001"
 PROMPT_PROFILES = ("baseline", "character_grounded")
+
+_CONTENT_INSTRUCTION = """Event coverage and visible scene planning:
+Use the independent input for every key action and the ending. If user JSON has
+ending_grounding, its exact source span is a reminder, not a gold event inventory
+or permission to ignore other events. Abstained hints do not mean no ending.
+Plan all four scenes together; combine setup details when necessary to leave room
+for the actual ending. Preserve who helps whom and which object falls/is retrieved.
+Do not substitute an object's contents for that object or invent extra actors.
+Each English base prompt must depict one clear visible moment: identify the actors,
+their action, the prop and their spatial relationship, consistent with its caption.
+When help occurs, make helper, recipient and the shared prop unambiguous. State the
+number of depicted individuals when established by the input; do not invent counts.
+Keep catalog visuals to stable physical appearance, not a scene action or location
+that would conflict when appended to another scene. Include every depicted catalog
+actor's ID in its scene array; a named actor in the caption/base prompt cannot be
+omitted just because an empty array is structurally valid. Do not invent IDs.
+Before returning, check all required top-level fields, all reference arrays and
+whether captions AND image prompts cover the original ending. Return only JSON.
+
+"""
 
 _CHARACTER_ARRAY_INSTRUCTION = """Scene character-reference type contract:
 scenes[*].characters MUST be a JSON array of strings, even for ONE character.
@@ -69,9 +90,10 @@ def build_grounded_story_messages(summary: str) -> list[dict[str, str]]:
     """Two messages; exact input and source-derived hints only in user JSON."""
     grounding = derive_character_grounding(summary)
     messages = build_story_messages(summary)
-    messages[0]["content"] = _CHARACTER_ARRAY_INSTRUCTION + _GROUNDING_INSTRUCTION + messages[0]["content"]
+    messages[0]["content"] = _CONTENT_INSTRUCTION + _CHARACTER_ARRAY_INSTRUCTION + _GROUNDING_INSTRUCTION + messages[0]["content"]
     messages[1]["content"] = json.dumps(
-        {"summary": summary, "character_grounding": grounding.model_dump(mode="json")},
+        {"summary": summary, "character_grounding": grounding.model_dump(mode="json"),
+         "ending_grounding": derive_ending_grounding(summary).model_dump(mode="json")},
         ensure_ascii=False, allow_nan=False,
     )
     return messages
@@ -82,8 +104,9 @@ def build_grounded_repair_messages(feedback: RepairFeedback) -> list[dict[str, s
     messages = build_repair_messages(feedback)
     data = json.loads(messages[1]["content"])
     data["character_grounding"] = derive_character_grounding(data["original_summary"]).model_dump(mode="json")
+    data["ending_grounding"] = derive_ending_grounding(data["original_summary"]).model_dump(mode="json")
     messages[0]["content"] = (
-        _CHARACTER_ARRAY_INSTRUCTION + _ARRAY_REPAIR_INSTRUCTION
+        _CONTENT_INSTRUCTION + _CHARACTER_ARRAY_INSTRUCTION + _ARRAY_REPAIR_INSTRUCTION
         + _GROUNDING_INSTRUCTION + messages[0]["content"]
     )
     messages[1]["content"] = json.dumps(data, ensure_ascii=False, allow_nan=False)
