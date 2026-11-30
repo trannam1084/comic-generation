@@ -96,7 +96,7 @@ Controller, raw preservation, strict schema, hai retries và semantic gate giữ
 không convert strings sang lists. Scripted CPU repairs chứng minh wiring; chưa là bằng
 chứng model tự sửa được lỗi array. Schema PASS không phải semantic hoặc GPU E2E PASS.
 
-## Current grounded v1.3
+## Historical grounded v1.3
 
 Factory Qwen chọn `storyboard-v1.3-character-grounded-001` và
 `storyboard-repair-v1.3-character-grounded-001`. Array instructions vẫn giữ nguyên;
@@ -104,3 +104,7 @@ ending reminder dẫn xuất từ original_summary, không lấy failed candidat
 Prompt yêu cầu một visible moment với actor/action/prop/relationship và ending đúng nguồn.
 [Content checks](level_b_content_quality.md) nằm sau controller: nếu block thì dừng,
 không chuyển thành SCHEMA_VIOLATION và không gọi repair thêm. Chưa có GPU evidence cho v1.3.
+
+## Current grounded v1.4 — CPU-only
+
+Factory dùng `storyboard-v1.4-character-grounded-001` và `storyboard-repair-v1.4-character-grounded-001`. Cả hai yêu cầu lập kế hoạch actors/events/ending/bốn cảnh trước khi viết JSON. Repair vẫn chỉ do ba hard errors của controller, tối đa hai lần; content gate không kích hoạt repair. Không đổi baseline prompts, schema, model revisions, generation settings hay SDXL. Xem [kiểm tra catalog/reference](storyboard_actor_planning.md). Prompt tốt hơn là giả thuyết cần inference riêng, không phải kết quả CPU.

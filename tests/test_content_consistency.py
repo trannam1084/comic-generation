@@ -134,7 +134,13 @@ def test_other_literal_animals_are_supported_without_forcing_fox_rabbit(payload)
 def test_ambiguous_catalog_never_establishes_an_id_mapping(payload, visual):
     payload["characters"][0]["visual"] = visual
     payload["scenes"][0]["characters"] = []
-    assert not check(payload).blocked
+    report = check(payload)
+    if visual == "A fox and a rabbit":
+        # New explicit catalog contract rejects a group, while ID alignment still abstains.
+        assert report.blocked and any(i.code == "CHARACTER_CATALOG_COMPOSITE" for i in report.issues)
+        assert not any(i.expected_character_id == "a" for i in report.issues)
+    else:
+        assert not report.blocked
 
 
 def test_reciprocal_or_passive_help_relations_do_not_invent_role_alignment(payload):

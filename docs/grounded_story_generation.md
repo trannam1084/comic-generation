@@ -15,7 +15,8 @@ Grounding v1.1 hướng vào **request gửi Qwen**, không chỉnh candidate tr
 | Historical `baseline` | storyboard-v1.0-baseline-001 | storyboard-repair-v1.0-deterministic-001 |
 | Historical `character_grounded` v1.1 | storyboard-v1.1-character-grounded-001 | storyboard-repair-v1.1-character-grounded-001 |
 | Historical `character_grounded` v1.2 | storyboard-v1.2-character-grounded-001 | storyboard-repair-v1.2-character-grounded-001 |
-| Current `character_grounded` v1.3 | storyboard-v1.3-character-grounded-001 | storyboard-repair-v1.3-character-grounded-001 |
+| Historical `character_grounded` v1.3 | storyboard-v1.3-character-grounded-001 | storyboard-repair-v1.3-character-grounded-001 |
+| Current `character_grounded` v1.4 (CPU-only) | storyboard-v1.4-character-grounded-001 | storyboard-repair-v1.4-character-grounded-001 |
 
 - `QwenStoryBackend()` trực tiếp vẫn mặc định baseline để giữ API và historical hashes. Chọn rõ `prompt_profile="character_grounded"` để dùng profile mới.
 - `build_pipeline(config)` chọn character_grounded khi config.story_backend=qwen, gồm initial và repair trên **cùng backend/runtime**. CPU mock mặc định không đổi.
@@ -116,3 +117,7 @@ trước Image Generation: chặn missing reference nếu catalog/subjects ghép
 đảo helper/recipient trong profile literal rõ; ambiguity abstain. Thiếu cue ending chỉ
 là advisory để tránh gán sai paraphrase. Không thêm semantic-triggered repair, không
 đổi Schema hoặc số calls. V1.3 **CPU-tested only, GPU NOT RUN**; cần approval mới sau merge.
+
+## v1.4: lập kế hoạch trước khi viết
+
+Initial và repair cùng dùng quy trình nội bộ: real actors → events/ending → four-scene allocation → captions/prompts → audit. Không xuất thêm fields, không coi nhóm/quan hệ/hành động là Character mới, không cố định cảm xúc hoặc hành động vào shared visuals. Hints vẫn chỉ từ input độc lập. Chưa có generation evidence cho hiệu quả prompt v1.4; xem [coverage và giới hạn](storyboard_actor_planning.md).

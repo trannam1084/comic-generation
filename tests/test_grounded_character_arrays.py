@@ -65,8 +65,8 @@ def test_grounded_messages_explicitly_require_array_even_for_single_actor(repair
 
 
 def test_grounded_array_versions_are_separate_from_historical_baseline():
-    assert GROUNDED_PROMPT_VERSION == "storyboard-v1.3-character-grounded-001"
-    assert GROUNDED_REPAIR_PROMPT_VERSION == "storyboard-repair-v1.3-character-grounded-001"
+    assert GROUNDED_PROMPT_VERSION == "storyboard-v1.4-character-grounded-001"
+    assert GROUNDED_REPAIR_PROMPT_VERSION == "storyboard-repair-v1.4-character-grounded-001"
 
 
 @pytest.mark.parametrize("references", [["actor_a"], ["actor_a", "actor_b"], []])

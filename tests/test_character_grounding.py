@@ -90,7 +90,7 @@ def test_system_is_fixed_shared_schema_and_no_input_instructions_leak():
     assert json.loads(first[0]['content'].split('JSON Schema:\n',1)[1])==Storyboard.model_json_schema()
     assert 'including the\noriginal ending' in first[0]['content']
     assert '[1, 2, 3, 4]' in first[0]['content']
-    assert GROUNDED_PROMPT_VERSION=='storyboard-v1.3-character-grounded-001'
+    assert GROUNDED_PROMPT_VERSION=='storyboard-v1.4-character-grounded-001'
     assert PROMPT_VERSION=='storyboard-v1.0-baseline-001'
 
 
@@ -102,7 +102,7 @@ def test_repair_grounding_ignores_wrong_candidate_as_identity_source():
     assert [h['preferred_english_species'] for h in data['character_grounding']['hints']]==['fox','rabbit']
     assert value.model_dump(mode='python')==before
     assert json.loads(messages[0]['content'].split('JSON Schema:\n',1)[1])==Storyboard.model_json_schema()
-    assert GROUNDED_REPAIR_PROMPT_VERSION=='storyboard-repair-v1.3-character-grounded-001'
+    assert GROUNDED_REPAIR_PROMPT_VERSION=='storyboard-repair-v1.4-character-grounded-001'
 
 
 @pytest.mark.parametrize('bad',[None,True,42,'',' \n','bad\ud800'])
