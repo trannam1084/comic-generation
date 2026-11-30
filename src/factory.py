@@ -45,7 +45,7 @@ def build_pipeline(
         if story_stage is not None or initial_backend is not None or repair_backend is not None:
             raise ValueError("Qwen selection không nhận story-stage/backend override; dùng qwen_loader test seam.")
         # Import module nhẹ khi được chọn; constructor không load GPU packages/weights.
-        from src.story_generator.qwen_backend import QwenStoryBackend
+        from src.story_generator.qwen_backend import MODEL_ID, MODEL_REVISION, QwenStoryBackend
         qwen = QwenStoryBackend(device=config.resolved_story_device, cache_dir=config.resolved_cache_dir,
                                loader=qwen_loader, prompt_profile=story_prompt_profile)
         initial_backend = repair_backend = qwen
@@ -56,16 +56,19 @@ def build_pipeline(
             raise ValueError("Repair budget dương cần explicit repair_backend; không có mock fallback repair.")
         initial = initial_backend if initial_backend is not None else MockStoryBackend()
         story_stage = RepairStoryStageAdapter(BoundedRepairController(initial, repair_backend, max_retries=config.max_retries))
+    sdxl_settings = None
     if config.image_backend == 'sdxl' and image_backend is not None:
         from src.image_generator.sdxl_generator import SDXLImageGenerator
         if (not isinstance(image_backend, SDXLImageGenerator)
                 or image_backend.config.device != config.resolved_image_device):
             raise ValueError("SDXL selection cần SDXLImageGenerator trên đúng image_device; không thay bằng mock.")
+        sdxl_settings = image_backend.config
     if image_backend is None:
         if config.image_backend == 'sdxl':
             # Lazy imports and construction: GPU weights are loaded only on generate().
             from src.image_generator.sdxl_generator import SDXLConfig, SDXLImageGenerator
-            image_backend = SDXLImageGenerator(SDXLConfig(device=config.resolved_image_device, cache_dir=config.resolved_cache_dir))
+            sdxl_settings = SDXLConfig(device=config.resolved_image_device, cache_dir=config.resolved_cache_dir)
+            image_backend = SDXLImageGenerator(sdxl_settings)
         else:
             image_backend = MockImageGenerator()
     return ComicPipeline(
@@ -73,4 +76,19 @@ def build_pipeline(
         prompt_stage if prompt_stage is not None else LegacyPromptBuilderAdapter(PromptBuilder()),
         ImageStageAdapter(image_backend, base_seed=config.base_seed),
         RenderStageAdapter(renderer_backend if renderer_backend is not None else ComicRenderer(), output_root=config.output_root),
+        enforce_english=config.image_backend == "sdxl",
+        provenance={
+            "story_backend": config.story_backend, "image_backend": config.image_backend,
+            "story_device": config.resolved_story_device, "image_device": config.resolved_image_device,
+            "prompt_profile": story_prompt_profile,
+            "initial_prompt_version": prompt_builders(story_prompt_profile)[1],
+            "repair_prompt_version": prompt_builders(story_prompt_profile)[3],
+            "max_retries": config.max_retries, "base_seed": config.base_seed,
+            "models": {
+                "qwen": {"id": MODEL_ID, "revision": MODEL_REVISION}
+                if config.story_backend == "qwen" else None,
+                "image": {"id": sdxl_settings.repo_id, "revision": sdxl_settings.revision}
+                if config.image_backend == "sdxl" else None,
+            },
+        },
     )

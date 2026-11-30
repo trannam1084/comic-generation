@@ -12,6 +12,7 @@ from src.image_generator.schemas import GeneratedImage, ScenePrompt
 from src.pipeline import ComicPanel, PipelineContractError
 from src.story_generator.repair import BoundedRepairController, RepairAttempt, RepairResult
 from src.storyboard.schema import Storyboard
+from src.run_observation import record_controller
 
 
 class StoryStageError(RuntimeError):
@@ -36,9 +37,11 @@ class RepairStoryStageAdapter:
         try:
             result = self._controller.generate(summary)
         except Exception as exc:
+            record_controller(attempts=getattr(exc, "attempts", ()))
             raise StoryStageError("controller_exception", attempts=getattr(exc, "attempts", ())) from exc
         if not isinstance(result, RepairResult):
             raise StoryStageError("invalid_controller_result")
+        record_controller(result)
         if result.status not in {"accepted_initial", "accepted_after_repair"}:
             raise StoryStageError(result.status, result=result)
         try:

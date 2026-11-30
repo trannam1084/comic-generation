@@ -1,5 +1,101 @@
 # Ba chế độ Comic Generation và kiểm chứng AI thật
 
+## Diagnostic real mode và text eligibility — CPU engineering sau PR #55
+
+Các mốc audit/GPU bên dưới là lịch sử. Bản sửa này bổ sung quan sát từng request và
+chặn text SDXL chưa đủ điều kiện; **chưa chạy GPU với source mới**. Không coi CPU
+tests, supported_english hoặc gate không block là semantic/visual acceptance.
+
+### Lưu hồ sơ mỗi lần bấm tạo
+
+`python app.py --real --story-device cuda:0 --image-device cuda:1` vẫn là lệnh real
+experimental, chỉ chạy sau phê duyệt GPU riêng. Mỗi lần bấm có UUID `run_id` và
+manifest được tạo **trước trạng thái đang xử lý**. Hủy trước generation giữ record
+interrupted, không tự sinh lại. Context chỉ bao quanh synchronous pipeline call,
+không giữ context qua Gradio generator yields hoặc monkeypatch global methods.
+
+Private ledger nằm tại `outputs/private_real_runs/run-<id>-<unique>/diagnostics.json`,
+ngoài `outputs/real_ui` được phục vụ. Tất cả launch modes thêm private root vào
+Gradio `blocked_paths`. Directories 0700, file atomic 0600 trên POSIX; Windows ACL và
+trình duyệt/máy trình chiếu vẫn cần kiểm riêng. Không tự xóa các records trước.
+Không mở được recorder thì dừng trước Qwen; lỗi ghi giữa chừng dừng downstream,
+không retry. Worker chết đột ngột có thể để record in_progress/partial; không dựng
+lại raw hoặc suy ra model calls từ số attempts để lấp chỗ trống.
+
+Ledger lưu source commit/tracked-dirty nếu Git có sẵn (không có thì null), cấu hình
+models/revisions/profile/versions, controller status, actual initial/repair attempts,
+ValidationReports, feedback/hash, fresh backend metadata, các gate reports kể cả
+abstentions, số SDXL method invocations và diffusion calls thực sự được gọi, outcome,
+hashes comic/panels và pixel hashes/metadata của ảnh khi hoàn thành. Pixel hash
+không phải PNG hash; app không tự persist bốn source PNG. Model.generate count nội bộ
+không quan sát được giữ null. Các timings backend/controller/pipeline không cộng trùng.
+
+Mặc định **không lưu nguyên story/raw**: validation giữ statuses/codes/locations,
+feedback giữ errors và hashes; evidence quotes và summary/raw được lược bỏ.
+Khi người vận hành có quyền lưu nội dung riêng tư, chọn rõ:
+
+```bash
+# Chỉ sau phê duyệt GPU riêng và quyền lưu input/output:
+python app.py --real --story-device cuda:0 --image-device cuda:1 --record-private-raw
+```
+
+Cờ này lưu nguyên raw Qwen/history, feedback đã gửi và ValidationReports vào private
+ledger, không đưa vào stdout, exception display hoặc public download. Không dump
+environment/credentials hoặc arbitrary backend logs. Messages đầy đủ không được lấy
+từ private attributes; prompt versions/message hashes trong backend metadata vẫn có.
+Không dùng --share cho private evidence nếu chưa được duyệt riêng.
+
+Gradio `Thông tin lần chạy` hiển thị run_id, controller status, initial/repairs và từng
+gate. `accepted_initial/accepted_after_repair` vẫn có thể đi cùng content/language
+blocked; không đổi nó thành schema failure. Gate chưa tới ghi `not_reached`.
+Success UI nói rõ hoàn tất **kỹ thuật**, semantic_validity vẫn not_checked.
+Public errors/logs chỉ dùng categories/type/stage allowlist, không tùy ý echo str(exc).
+
+### Eligibility English có phạm vi hữu hạn
+
+Factory chọn `image_backend=sdxl` luôn bật pre-image check sau structural acceptance
+và các consistency gates hiện có. Kiểm referenced catalog visuals, bốn base prompts,
+toàn bộ final prompts và negative prompts **trước scene1/model loader**. Không yêu
+cầu English cho caption/input hoặc ép character IDs thành ASCII. IDs là metadata,
+không tự được nối vào prompt. Unused visual không được giả nhận đã gửi tới SDXL.
+
+Report riêng có `supported_english`, `unsupported`, `uncertain`; chỉ trạng thái đầu
+được đi tiếp. UTF-8/control checks, reviewed English vocabulary và English verb /
+determiner noun slots cung cấp bằng chứng eligibility. Một số tên riêng có căn cứ
+trong **independent input**, Unicode loanwords như café/naïve và thuật ngữ mới ở noun
+slot có ngữ cảnh rõ được hỗ trợ. Không dùng ASCII=English, non-ASCII=Vietnamese hoặc
+IDs/candidate tự bịa làm authority cho tên. Unknown clauses, scripts và mixed lexemes
+abstain/uncertain; các construction tiếng Việt rõ hoặc unsafe controls bị chặn.
+
+Đây là profile quy tắc, **không phải language detector tổng quát**: có thể chặn English
+hợp lệ ngoài coverage, hoặc bỏ sót code-switch/thuật ngữ lạ nằm trong English frame.
+Reviewed words không chứng minh câu có nghĩa hay actor đúng. Analysis dùng NFC/casefold
+trên bản sao; raw, original summary, IDs và text đưa model không bị sửa/dịch.
+Standalone TV2 SDXL backend vẫn giữ transport/image checks; eligibility ở shared
+factory/pipeline cần original-input/catalog context và bảo vệ batch real mode.
+
+Không đổi Shared Schema/ValidationReport, ba hard errors hoặc tối đa hai repairs.
+Language failure có report/exception riêng, không giả thành SCHEMA_VIOLATION và không
+gọi lại Qwen. Character contradiction/content gates giữ nguyên thuật toán và có thể
+block trước language check. Ending completeness, đúng hành động, số nhân vật, hybrid
+images và ngoại hình xuyên cảnh vẫn cần đánh giá nội dung/ảnh độc lập bởi con người.
+
+### CPU regression và bước Kaggle sau merge
+
+```bash
+python -m pytest tests/test_real_run_observation.py tests/test_app.py tests/test_repair_controller.py -q
+python -m pytest -q
+python -m pip check
+```
+
+Tests dùng injected Qwen/SDXL runtimes, pixel fixtures và localhost UI. Không phải ảnh
+SDXL thật hoặc benchmark model quality. Chỉ sau review/merge mới freeze exact accepted
+source, dependencies, prompts/models/seeds, storage/Xet guards, private diagnostics
+path, input và budget vào approval package mới (disabled, flags false). Xin phê duyệt
+riêng trước bất kỳ GPU request, weights download hoặc public Gradio; không tự rerun.
+
+---
+
 **Cập nhật 30/11/2026 — TECHNICAL_GPU_E2E_PASS / SEMANTIC_ACCEPTANCE_FAIL:** một execution Qwen + SDXL thật đã tạo đủ ảnh, panels, comic và localhost Gradio download; nội dung cáo bị dịch thành cow/cattle. Chưa nghiệm thu nội dung, chưa release. [Gate mới](character_consistency_gate.md) chỉ kiểm thử CPU, chưa GPU rerun. Các audit 29/11 bên dưới là lịch sử; không coi chúng hoặc CPU tests là quality acceptance.
 
 **REAL AI INTEGRATION IMPLEMENTED — GPU E2E NOT YET VERIFIED**
