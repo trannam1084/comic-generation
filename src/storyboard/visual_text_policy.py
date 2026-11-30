@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, computed_field
 
-VERSION = "sdxl-english-eligibility-v1"
+VERSION = "sdxl-english-eligibility-v2"
 _WORDS = re.compile(r"[^\W\d_]+", re.UNICODE)
 # Reviewed prose/style vocabulary, not a claim to recognize every English word.
 _ENGLISH = frozenset("""
@@ -56,6 +56,11 @@ reaches wins goes waters planting plants repairs repairing cuts measures reads w
 opens closes returns brings takes says asks shows points tries
 """.split())
 _DETERMINERS = {"a", "an", "the", "two", "three", "four", "one", "his", "her", "their"}
+# Closed grammatical classes, not an expanding dictionary of animals/adjectives.
+_PREPOSITIONS = frozenset("""with without in on at to from by for into near beside under above over through
+across behind between beneath beyond along around against upon within past
+""".split())
+_CLAUSES = re.compile(r"[.!?;,\r\n]+")
 _VI = frozenset("""
 một những người nhân vật chú cô con đang mặc áo quần tóc mắt màu lông giỏ thỏ cáo
 rùa bò chó mèo vườn cây cảnh giúp đi chạy đứng ngồi nhìn thấy lấy làm rồi cùng trong
@@ -111,6 +116,47 @@ def _proper_names(summary):
     return names
 
 
+def _open_english_frame(words, names):
+    """Bounded noun/verb frames allow unfamiliar content words, not arbitrary clauses.
+
+    Require an article/grounded-name subject and a reviewed predicate or a 'with'
+    description. Each comma/sentence fragment is assessed separately by the caller.
+    Three consecutive unfamiliar tokens is the maximum supported term span. This
+    is positive syntactic eligibility evidence, not proof of language or meaning.
+    """
+    if not words or len(words) > 80 or words[0] not in _DETERMINERS | names:
+        return False
+    pivots = [i for i, w in enumerate(words) if i > 0 and w in _VERBS | {"with"}]
+    if not pivots:
+        return False
+    pivot = pivots[0]
+    if not 1 <= pivot <= 7 or (pivot == 1 and words[0] in _DETERMINERS):
+        return False
+    # A 'with' visual must contain both a subject and a descriptive complement.
+    if words[pivot] == "with" and pivot + 1 == len(words):
+        return False
+    anchors = _DETERMINERS | _PREPOSITIONS | _VERBS | {"and", "or", "is", "are"}
+    if sum(w in anchors for w in words) < 3:
+        return False
+    if not any(w in names or w in _ENGLISH - anchors for w in words):
+        return False
+    # A verb alone cannot turn an arbitrary unknown tail into eligible English.
+    tail = words[pivot + 1:]
+    if any(w not in _ENGLISH and w not in names for w in tail) and not any(w in anchors for w in tail) and words[pivot] != "with":
+        return False
+    # At least half the tokens must have reviewed lexical or input-name support;
+    # unknown vocabulary alone is never positive language evidence.
+    unknown = [w not in _ENGLISH and w not in names and w not in anchors for w in words]
+    if sum(unknown) * 2 > len(words):
+        return False
+    run = 0
+    for unfamiliar in unknown:
+        run = run + 1 if unfamiliar else 0
+        if run > 3:
+            return False
+    return True
+
+
 def check_text(text, location, *, original_summary="", allow_empty=False):
     """Classify transport, literal foreign clauses, reviewed words and English term slots."""
     if not isinstance(text, str):
@@ -138,20 +184,32 @@ def check_text(text, location, *, original_summary="", allow_empty=False):
         return result("uncertain", "script_outside_supported_profile")
     if not words:
         return result("uncertain", "no_language_evidence")
-    unknown = [i for i, w in enumerate(words) if w not in _ENGLISH and w not in names]
     if vietnamese:
         return result("uncertain", "mixed_or_ambiguous_lexeme")
-    if not unknown:
-        return result("supported_english", "reviewed_vocabulary", "reviewed_english_terms", *(('input_grounded_names',) if names.intersection(words) else ()))
-    # An unseen single noun/term may occupy a grammatical English noun slot.
-    # Unknown clauses, consecutive unknown words and free arbitrary strings abstain.
-    framed = any(w in _VERBS for w in words) and any(w in _DETERMINERS for w in words)
-    slots = all(i > 0 and words[i-1] in _DETERMINERS and
-                (i+1 == len(words) or words[i+1] in _ENGLISH or words[i+1] in names)
-                for i in unknown)
-    if framed and slots:
-        return result("supported_english", "english_frame_with_term_slots", "english_verb_and_determiner", "isolated_noun_slots")
-    return result("uncertain", "insufficient_english_context")
+    used_open_frame = False
+    for fragment in _CLAUSES.split(analysis):
+        part = [m.group().casefold() for m in _WORDS.finditer(fragment)]
+        if not part:
+            if fragment.strip():
+                return result("uncertain", "fragment_without_language_evidence")
+            continue
+        unknown = [i for i, w in enumerate(part) if w not in _ENGLISH and w not in names]
+        if not unknown:
+            continue
+        # Preserve the original isolated technical-noun support; do not grow its
+        # vocabulary. A separate bounded grammar covers longer English prose.
+        content_words = _ENGLISH - (_VERBS | _DETERMINERS | _PREPOSITIONS | {"and", "or"})
+        framed = (any(w in _VERBS for w in part) and any(w in _DETERMINERS for w in part)
+                  and any(w in names or w in content_words for w in part))
+        slots = all(i > 0 and part[i-1] in _DETERMINERS and
+                    (i+1 == len(part) or part[i+1] in _ENGLISH or part[i+1] in names)
+                    for i in unknown)
+        if not (framed and slots) and not _open_english_frame(part, names):
+            return result("uncertain", "insufficient_english_context")
+        used_open_frame = True
+    return result("supported_english", "bounded_english_frame" if used_open_frame else "reviewed_vocabulary",
+                  "bounded_clause_grammar" if used_open_frame else "reviewed_english_terms",
+                  *(('input_grounded_names',) if names.intersection(words) else ()))
 
 
 def check_prompt_batch(prompts, *, original_summary=""):

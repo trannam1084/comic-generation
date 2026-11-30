@@ -78,7 +78,7 @@ class RunRecorder:
             os.chmod(root, 0o700)
             self.directory = Path(mkdtemp(prefix=f"run-{self.run_id}-", dir=root))
             self.data = {
-                "schema_version": "real-run-diagnostics-v1", "run_id": self.run_id,
+                "schema_version": "real-run-diagnostics-v2", "run_id": self.run_id,
                 "started_utc": _now(), "finished_utc": None, "source": source,
                 "raw_capture_authorized": raw_allowed,
                 "input_sha256": _hash(summary) if isinstance(summary, str) else None,
@@ -86,7 +86,8 @@ class RunRecorder:
                 "initial_attempts": 0, "repair_attempts": 0,
                 "sdxl_generate_invocations": 0, "sdxl_scene_calls": 0,
                 "internal_model_generate_count": None, "configuration": None,
-                "attempts": [], "gates": {k: {"status": "not_reached"} for k in
+                "attempts": [], "gates": {k: {"status": "not_reached", "executed": False,
+                    "execution_state": "not_reached"} for k in
                     ("character", "content", "language")},
                 "outcome": "in_progress", "semantic_validity": "not_checked",
                 "output_provenance": None, "events": [],
@@ -156,6 +157,17 @@ class RunRecorder:
             self.data["controller_failure_category"] = result.failure_category
         self._write()
 
+    def gate_started(self, name):
+        self.data["gates"][name] = {"status": "running", "executed": True,
+                                     "execution_state": "running"}
+        self._write()
+
+    def gate_error(self, name):
+        # Do not persist arbitrary exception messages or call failure a completed check.
+        self.data["gates"][name] = {"status": "error", "executed": True,
+                                     "execution_state": "error"}
+        self._write()
+
     def gate(self, name, report):
         data = report.model_dump(mode="json")
         # Rule evidence quotes and ending spans are private story text too.
@@ -165,6 +177,13 @@ class RunRecorder:
             if isinstance(data.get("ending"), dict):
                 quote = data["ending"].pop("quote", None)
                 data["ending"]["quote_sha256"] = _hash(quote) if quote is not None else None
+        data.update(executed=True, execution_state="completed")
+        if name in {"character", "content"}:
+            abstentions = data.get("abstentions", [])
+            data["status"] = ("blocked" if data.get("blocked") else
+                "abstained" if name == "character" and not data.get("checked_comparisons", 0) else
+                "not_blocked_with_abstentions" if name == "content" and abstentions else
+                "checked_with_abstentions" if abstentions else "checked_not_blocked")
         self.data["gates"][name] = data
         if name in {"character", "content"} and data.get("semantic_validity") == "failed":
             self.data["semantic_validity"] = "failed"
@@ -251,3 +270,18 @@ def record_gate(name, report):
     recorder = _CURRENT.get()
     if recorder is not None:
         recorder.gate(name, report)
+
+
+def observe_gate(name, check, *args):
+    """Invoke the unchanged gate once; distinguish unreached, exception and completion."""
+    recorder = _CURRENT.get()
+    if recorder is not None:
+        recorder.gate_started(name)
+    try:
+        report = check(*args)
+    except Exception:
+        if recorder is not None:
+            recorder.gate_error(name)
+        raise
+    record_gate(name, report)
+    return report
