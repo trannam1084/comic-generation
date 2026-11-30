@@ -139,3 +139,7 @@ git diff --check
 ```
 
 Fakes mô phỏng tensor shape/slicing, tokenizer/model factory và inference context, không cài/import GPU packages thật. Tests xác nhận logic/API/exception chains và mock vẫn hoạt động; chưa xác nhận compatibility thực thi trên Kaggle, VRAM, latency, JSON success rate, prompt budget hoặc chất lượng Vietnamese/English của Qwen. Semantic Validation và Repair nằm ngoài Task 08A.
+
+## Input-grounded prompt profile (CPU engineering)
+
+Shared factory chọn `character_grounded` cho Qwen initial/repair; direct Qwen backend giữ default historical baseline. Có thể chọn baseline explicit bằng factory keyword cho so sánh được duyệt. Model/revisions, Shared Schema, bounded repair và semantic contradiction gate giữ nguyên. Xem [profile/version/data boundary](grounded_story_generation.md) và [rubric review bốn ảnh](visual_acceptance_rubric.md). Chưa có GPU inference hoặc bằng chứng giảm semantic errors cho profile mới; approval package mới chỉ chuẩn bị sau review/merge exact source.

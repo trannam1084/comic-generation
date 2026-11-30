@@ -60,7 +60,7 @@ def source_commit() -> str:
     return subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
 
 
-def validate_plan(path: Path, expected_sha: str) -> dict:
+def validate_plan(path: Path, expected_sha: str, execution_requested: bool = False) -> dict:
     """Reject drift before model imports/load; no lower-layer fallback."""
     if not HEX64.fullmatch(expected_sha) or sha(path.read_bytes()) != expected_sha:
         raise ValueError('Approval checksum mismatch')
@@ -68,12 +68,18 @@ def validate_plan(path: Path, expected_sha: str) -> dict:
     required = {'schema_version', 'source_commit', 'source_hashes', 'original_summary', 'summary_sha256',
                 'system_hashes', 'initial_message_sha256', 'expected_packages', 'models',
                 'timeout_seconds', 'max_retries', 'base_seed', 'gpu_execution_approved', 'rights_confirmed'}
+    if 'prompt_profile' in plan:
+        required.add('prompt_profile')
     if plan.get('schema_version') == '2':
         required.add('storage')
         from scripts.storage_preflight import validate_storage_plan
         validate_storage_plan(plan.get('storage'))
     if set(plan) != required or plan['schema_version'] not in {'1', '2'}:
         raise ValueError('Unsupported approval schema')
+    if type(execution_requested) is not bool:
+        raise ValueError('Execution intent must be boolean')
+    if execution_requested and plan.get('prompt_profile') != 'character_grounded':
+        raise ValueError('New inference requires explicitly frozen character_grounded profile')
     if not isinstance(plan['source_commit'], str) or not HEX40.fullmatch(plan['source_commit']) or source_commit() != plan['source_commit']:
         raise ValueError('Source commit mismatch')
     hashes = plan['source_hashes']
@@ -103,16 +109,16 @@ def validate_plan(path: Path, expected_sha: str) -> dict:
         raise ValueError('Unsupported budget/approval')
     if plan['models'] != {name: {'id': value[0], 'revision': value[1]} for name,value in MODELS.items()}:
         raise ValueError('Model revision mismatch')
-    from src.story_generator.prompts import build_story_messages
+    from src.story_generator.grounded_prompts import prompt_builders
     from src.story_generator.repair import RepairFeedback
-    from src.story_generator.repair_prompts import build_repair_messages
     from src.storyboard.validator import ValidationIssue
-    messages = build_story_messages(summary)
+    story_builder, _, repair_builder, _ = prompt_builders(plan.get('prompt_profile', 'baseline'))
+    messages = story_builder(summary)
     feedback = RepairFeedback(original_summary=summary, previous_raw_output='{}', attempt_index=1,
                               errors=[ValidationIssue(code='INVALID_JSON', severity='error', location=(),
                                                       message='Preflight only.', evidence={})])
     systems = {'story': sha(messages[0]['content'].encode()),
-               'repair': sha(build_repair_messages(feedback)[0]['content'].encode())}
+               'repair': sha(repair_builder(feedback)[0]['content'].encode())}
     full_hash = sha(json.dumps(messages, ensure_ascii=False, sort_keys=True).encode())
     if systems != plan['system_hashes'] or full_hash != plan['initial_message_sha256']:
         raise ValueError('Prompt/schema drift')
@@ -205,10 +211,10 @@ def observe(output: Path):
             finally:
                 snapshot = getattr(self,attribute)
                 index = len(state['backend_calls'])
-                from src.story_generator.prompts import PROMPT_VERSION, build_story_messages
-                from src.story_generator.repair_prompts import REPAIR_PROMPT_VERSION, build_repair_messages
-                messages = build_story_messages(args[0]) if purpose=='initial' else build_repair_messages(args[0])
-                expected_version = PROMPT_VERSION if purpose=='initial' else REPAIR_PROMPT_VERSION
+                from src.story_generator.grounded_prompts import prompt_builders
+                story_builder, story_version, repair_builder, repair_version = prompt_builders(self.prompt_profile)
+                messages = story_builder(args[0]) if purpose=='initial' else repair_builder(args[0])
+                expected_version = story_version if purpose=='initial' else repair_version
                 valid = (snapshot is not None and snapshot.get('call_id') != before_id
                          and snapshot.get('call_id') not in {c['metadata']['call_id'] for c in state['backend_calls'] if c['metadata']}
                          and snapshot.get('purpose') == ('story_generation' if purpose=='initial' else 'story_repair')
@@ -354,7 +360,8 @@ def execute(plan: dict, root: Path, *, transport=run_ui_request) -> dict:
     response=None;error_category=None
     with observe(root) as state:
         try:
-            pipeline=build_pipeline(config)
+            pipeline=build_pipeline(config, **({'story_prompt_profile': plan['prompt_profile']}
+                                               if 'prompt_profile' in plan else {}))
             response=transport(pipeline,plan['original_summary'],config.output_root)
         except Exception as exc:
             error_category=type(exc).__name__
@@ -397,7 +404,7 @@ def main(argv=None) -> int:
     if args.output_root.is_relative_to(ROOT):
         parser.error('Real evidence must stay outside the Git repository')
     try:
-        plan=validate_plan(args.plan,args.plan_sha256) if args.plan and args.plan_sha256 else None
+        plan=validate_plan(args.plan,args.plan_sha256,args.execute_approved) if args.plan and args.plan_sha256 else None
         if bool(args.plan) != bool(args.plan_sha256):
             raise ValueError('Plan and checksum must be supplied together')
         if args.execute_approved and (not plan or not plan['gpu_execution_approved'] or not plan['rights_confirmed']):
