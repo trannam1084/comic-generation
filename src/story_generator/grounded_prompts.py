@@ -7,9 +7,37 @@ from .prompts import PROMPT_VERSION, build_story_messages
 from .repair import RepairFeedback
 from .repair_prompts import REPAIR_PROMPT_VERSION, build_repair_messages
 
-GROUNDED_PROMPT_VERSION = "storyboard-v1.1-character-grounded-001"
-GROUNDED_REPAIR_PROMPT_VERSION = "storyboard-repair-v1.1-character-grounded-001"
+GROUNDED_PROMPT_VERSION = "storyboard-v1.2-character-grounded-001"
+GROUNDED_REPAIR_PROMPT_VERSION = "storyboard-repair-v1.2-character-grounded-001"
 PROMPT_PROFILES = ("baseline", "character_grounded")
+
+_CHARACTER_ARRAY_INSTRUCTION = """Scene character-reference type contract:
+scenes[*].characters MUST be a JSON array of strings, even for ONE character.
+Valid field fragments (type examples only): "characters": ["character_a"] and
+"characters": ["character_a", "character_b"]. Each array item is one exact catalog ID.
+INVALID: "characters": "character_a" or "characters": "character_a, character_b".
+Do not return a comma-separated string, a string containing JSON, null or an object.
+Use "characters": [] when there are no catalog characters depicted in that scene;
+never omit depicted actors just to avoid valid references. Do not copy these example IDs
+or invent actors from these fragments; use IDs from this story's character catalog.
+The top-level characters field is a different array: character objects with id and
+visual. Scene characters arrays contain only ID strings, never character objects.
+Before returning the complete JSON, check the JSON type at every scenes[*].characters:
+it must be an array, each item a unique string matching an existing catalog ID.
+Keep exactly four scenes in order. Do not add a checklist or explanation to the output.
+
+"""
+
+_ARRAY_REPAIR_INSTRUCTION = """Schema-error repair procedure:
+Read each reported error location using zero-based scene positions. A characters
+list_type error means a string or other non-array value is invalid, even if its
+text names an existing character. Regenerate the entire Storyboard from the
+independent original_summary, correcting the reported types in every scene.
+Do not merely reformat or repeat the failed candidate. Recheck all character
+arrays, catalog references and the complete schema before returning JSON.
+Return one complete Storyboard, never a patch, a replacement field or commentary.
+
+"""
 
 _GROUNDING_INSTRUCTION = """Character grounding policy:
 The independent Vietnamese input is the source of truth for character identity,
@@ -41,7 +69,7 @@ def build_grounded_story_messages(summary: str) -> list[dict[str, str]]:
     """Two messages; exact input and source-derived hints only in user JSON."""
     grounding = derive_character_grounding(summary)
     messages = build_story_messages(summary)
-    messages[0]["content"] = _GROUNDING_INSTRUCTION + messages[0]["content"]
+    messages[0]["content"] = _CHARACTER_ARRAY_INSTRUCTION + _GROUNDING_INSTRUCTION + messages[0]["content"]
     messages[1]["content"] = json.dumps(
         {"summary": summary, "character_grounding": grounding.model_dump(mode="json")},
         ensure_ascii=False, allow_nan=False,
@@ -54,7 +82,10 @@ def build_grounded_repair_messages(feedback: RepairFeedback) -> list[dict[str, s
     messages = build_repair_messages(feedback)
     data = json.loads(messages[1]["content"])
     data["character_grounding"] = derive_character_grounding(data["original_summary"]).model_dump(mode="json")
-    messages[0]["content"] = _GROUNDING_INSTRUCTION + messages[0]["content"]
+    messages[0]["content"] = (
+        _CHARACTER_ARRAY_INSTRUCTION + _ARRAY_REPAIR_INSTRUCTION
+        + _GROUNDING_INSTRUCTION + messages[0]["content"]
+    )
     messages[1]["content"] = json.dumps(data, ensure_ascii=False, allow_nan=False)
     return messages
 

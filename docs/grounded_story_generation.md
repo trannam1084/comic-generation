@@ -6,14 +6,15 @@ GPU v2 tại source e99a2db đã technical E2E PASS nhưng semantic acceptance F
 
 PR #52 đã merge tại `174f3e47ad92a008fd4b2de1f0de8dad639436ae`; [CI exact merge commit](https://github.com/trannam1084/comic-generation/actions/runs/46323440412) PASS. Gate này vẫn giữ nguyên để chặn mâu thuẫn trước SDXL, không thêm semantic-triggered repair.
 
-Bản sửa hiện tại hướng vào **request gửi Qwen**, không chỉnh candidate trả về: grounding làm rõ loài nhân vật và yêu cầu đối chiếu caption/visual/prompt, đủ events/ending trong bốn scenes. Đây là giả thuyết prompting cần GPU kiểm chứng. CPU chỉ chứng minh cách trích hints, messages, metadata/profile routing và cơ chế dừng đúng; không chứng minh model ít lỗi hơn hoặc đã sinh được Cáo–Thỏ đúng.
+Grounding v1.1 hướng vào **request gửi Qwen**, không chỉnh candidate trả về: grounding làm rõ loài nhân vật và yêu cầu đối chiếu caption/visual/prompt, đủ events/ending trong bốn scenes. Đây là giả thuyết prompting cần GPU kiểm chứng. CPU chỉ chứng minh cách trích hints, messages, metadata/profile routing và cơ chế dừng đúng; không chứng minh model ít lỗi hơn hoặc đã sinh được Cáo–Thỏ đúng.
 
 ## Hai prompt profiles có version độc lập
 
 | API/profile | Story version | Repair version |
 |---|---|---|
 | Historical `baseline` | storyboard-v1.0-baseline-001 | storyboard-repair-v1.0-deterministic-001 |
-| `character_grounded` | storyboard-v1.1-character-grounded-001 | storyboard-repair-v1.1-character-grounded-001 |
+| Historical `character_grounded` v1.1 | storyboard-v1.1-character-grounded-001 | storyboard-repair-v1.1-character-grounded-001 |
+| Current `character_grounded` v1.2 | storyboard-v1.2-character-grounded-001 | storyboard-repair-v1.2-character-grounded-001 |
 
 - `QwenStoryBackend()` trực tiếp vẫn mặc định baseline để giữ API và historical hashes. Chọn rõ `prompt_profile="character_grounded"` để dùng profile mới.
 - `build_pipeline(config)` chọn character_grounded khi config.story_backend=qwen, gồm initial và repair trên **cùng backend/runtime**. CPU mock mặc định không đổi.
@@ -52,3 +53,50 @@ python -m pytest -q
 ```
 
 Các test mới dùng synthetic input/CPU doubles, không official Test hoặc human labels. Kiểm tra loài được hỗ trợ/cow-cattle candidate, ambiguous/partial, nhiều mentions, immutable independent source, exact messages/schema, raw unchanged, profile metadata, one cached runtime, baseline compatibility và guard không bị bypass. Dùng [rubric thủ công bốn ảnh](visual_acceptance_rubric.md) cho kết quả thực sau này; không điền nhãn trước khi có outputs được người chấm xem.
+
+## Grounded v1.2: scene references phải là JSON arrays
+
+Lượt GPU grounded v1.1 trên source `9f3b3a5d6688d40b7c9b71a086041bce8092d332`
+đã kết thúc `FAILED_AFTER_DOWNLOAD`, controller `budget_exhausted`. ZIP private
+SHA-256 `e584f8f2056f5a9013e79659eaf0c341b5334c42c86eb20851e18049d167b30c`
+được kiểm tra 12 members, CRC và 11/11 checksums; không đưa raw/story input vào repository.
+Cả ba candidates đã dùng fox/rabbit, nhưng bốn `scenes[*].characters` đều là string.
+Initial và hai repairs bằng nhau khi parse JSON; hai repair raws giống từng byte.
+Feedback đã có `SCHEMA_VIOLATION` / `list_type`, zero-based locations 0–3 và đúng previous raw.
+Prompts khác hash, call IDs mới, greedy decoding, không token-budget hit. Schema cũ đã yêu cầu array;
+không có bằng chứng đủ để kết luận cơ chế bên trong khiến model lặp lỗi. Không coi riêng việc
+đúng species trong một candidate sai schema là semantic acceptance hoặc hiệu quả tổng quát.
+
+V1.2 chỉ sửa lời yêu cầu ở grounded story/repair, thêm field fragments minh họa kiểu:
+
+```json
+{"characters": ["character_a"]}
+```
+
+```json
+{"characters": ["character_a", "character_b"]}
+```
+
+Đây là type examples, không phải Storyboard hoàn chỉnh, IDs hay đáp án cho input cụ thể.
+System yêu cầu dùng IDs của catalog thật, không copy IDs ví dụ; một nhân vật vẫn là array.
+String thường, string CSV, string chứa JSON, null và object không thay thế được array.
+Top-level characters chứa objects; scene characters chỉ chứa ID strings. Array rỗng vẫn
+được schema cho phép; instructions không cho né nhân vật được vẽ bằng cách bỏ references.
+Không sửa Pydantic contract, tự tách string hoặc post-process raw.
+
+Repair instructions yêu cầu đọc error location, regenerate toàn bộ Storyboard từ
+original_summary và tự kiểm tra kiểu ở mọi scene trước khi trả JSON. Đây là yêu cầu cho
+model, không phải một vòng validation/retry mới. Cùng controller tối đa hai repairs,
+không thêm semantic-triggered repair. Schema, independent-input grounding v1, contradiction
+gate, baseline/Semantic Reviewer, model revisions và generation kwargs không đổi.
+
+CPU regressions tại `tests/test_grounded_character_arrays.py` kiểm tra single/multiple/empty
+arrays, strict invalid types/references, feedback/raw preservation, metadata provenance,
+early stopping/exhaustion và chặn downstream. Doubles phát ra outputs đã định trước;
+chúng không chứng minh Qwen sẽ tuân thủ v1.2. Xem [nghiên cứu constrained decoding](schema_constrained_decoding_review.md)
+và [kế hoạch nghiệm thu chưa được phép chạy](grounded_array_acceptance_plan.md).
+
+Phân biệt ba mức: schema acceptance (JSON/schema/exact summary), semantic acceptance
+(nội dung cần đối chiếu và review thủ công), GPU E2E (ảnh SDXL/renderer/Gradio thật có evidence).
+Lượt v1.1 này không đạt schema acceptance, chưa đến semantic gate, có 0 SDXL calls;
+không có ảnh để điền rubric. V1.2 **CPU-tested only; GPU NOT RUN**.
