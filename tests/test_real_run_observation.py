@@ -79,7 +79,7 @@ def test_initial_repair_exhaustion_and_exact_call_accounting(tmp_path, broken):
     assert data["repair_attempts"] == min(broken, 2) and data["initial_attempts"] == 1
     assert data["internal_model_generate_count"] is None
     assert data["configuration"]["prompt_profile"] == "character_grounded"
-    assert data["configuration"]["initial_prompt_version"] == "storyboard-v1.3-character-grounded-001"
+    assert data["configuration"]["initial_prompt_version"] == "storyboard-v1.4-character-grounded-001"
     assert data["attempts"][0]["raw_output"] == outputs[0]
     assert data["attempts"][0]["validation_report"] is not None
     if broken:
