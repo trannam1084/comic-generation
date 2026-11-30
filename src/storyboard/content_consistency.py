@@ -73,7 +73,7 @@ def derive_ending_grounding(original_summary: str) -> EndingGrounding:
 
 class ContentIssue(_Record):
     # Missing references are engineering diagnostics, not a ninth human semantic code.
-    code: Literal["SCENE_CHARACTER_REFERENCE_MISSING", "CHARACTER_ROLE_MISMATCH"]
+    code: Literal["SCENE_CHARACTER_REFERENCE_MISSING", "CHARACTER_ROLE_MISMATCH", "CHARACTER_CATALOG_COMPOSITE"]
     severity: Literal["error"] = "error"
     source: Literal["storyboard", "scene_prompts"] = "storyboard"
     location: tuple[str | int, ...]
@@ -84,7 +84,7 @@ class ContentIssue(_Record):
 
 
 class ContentConsistencyReport(_Record):
-    rule_version: Literal["literal-content-consistency-v1"] = "literal-content-consistency-v1"
+    rule_version: Literal["literal-content-consistency-v2"] = "literal-content-consistency-v2"
     issues: tuple[ContentIssue, ...] = ()
     ending: EndingGrounding
     observed_ending_cues: tuple[str, ...] = ()
@@ -123,6 +123,74 @@ def _subject(text: str, english: bool = False):
         return None
     species = match.group(1).casefold()
     return (_EN_CANONICAL.get(species, species) if english else _SPECIES[species], match.group())
+
+
+# Deliberately narrow catalog grammar; not NER, gender inference or event scoring.
+_ACTOR_WORD = r"(?:girl|boy|woman|man|fox|rabbit|hare|cow|cattle|dog|cat|turtle|wolf)"
+_ACTOR_PHRASE = rf"(?:a|an|the)\s+(?:(?:small|large|little|young|old|brown|red|white|black|orange|fluffy|friendly)\s+)*({_ACTOR_WORD})\b"
+_CATALOG_HEAD = re.compile(rf"^\s*{_ACTOR_PHRASE}", re.I)
+_ACTOR_MENTION = re.compile(rf"\b{_ACTOR_PHRASE}", re.I)
+_NONLITERAL = re.compile(r"\b(?:toy|statue|picture|painting|portrait|costume|mask|shaped|like|dreams?|thinks?|remembers?|imagines?|pretends?|story|about|offscreen|poster)\b", re.I)
+
+
+def _catalog_reference_issues(summary, board, prompts, source_species_safe):
+    """Check explicit catalog declarations; do not claim their identities are true.
+
+    Only exact input-grounded IDs or unique source species permit ID alignment.
+    Multiple actors of one kind, nonliteral descriptions and mental scenes abstain.
+    """
+    issues, abstentions, catalog = [], [], {}
+    grounding = derive_character_grounding(summary)
+    species = {h.preferred_english_species: h.quote for h in grounding.hints}
+    for position, character in enumerate(board.characters):
+        visual = character.visual
+        if _uncertain(visual) or _NONLITERAL.search(visual):
+            abstentions.append(f"catalog_{position}_nonliteral_or_ambiguous")
+            continue
+        head = _CATALOG_HEAD.match(visual)
+        if not head:
+            abstentions.append(f"catalog_{position}_outside_singular_profile")
+            continue
+        other = re.match(rf"\s+and\s+{_ACTOR_PHRASE}", visual[head.end():], re.I)
+        if other:
+            issues.append(ContentIssue(code="CHARACTER_CATALOG_COMPOSITE",
+                location=("characters", position, "visual"),
+                evidence=(CharacterEvidence(source="storyboard", location=("characters", position, "visual"),
+                    quote=visual[:head.end()+other.end()]),),
+                message="One catalog entry declares two coordinated individuals; keep separate IDs, no automatic rewrite."))
+            continue
+        kind = _EN_CANONICAL.get(head.group(1).lower(), head.group(1).lower())
+        catalog.setdefault(kind, []).append((position, character, head.group()))
+    for kind, entries in catalog.items():
+        if len(entries) != 1 or _uncertain(summary):
+            abstentions.append(f"catalog_{kind}_source_or_identity_ambiguous")
+            continue
+        position, character, quote = entries[0]
+        name = (re.search(rf"(?<!\w){re.escape(character.id)}(?!\w)", summary)
+                if len(character.id) >= 2 and character.id[0].isupper() and character.id.isalpha() else None)
+        source_quote = name.group() if name else species.get(kind) if source_species_safe else None
+        if source_quote is None:
+            abstentions.append(f"catalog_{position}_no_independent_identity_anchor")
+            continue
+        for i, (scene, prompt) in enumerate(zip(board.scenes, prompts)):
+            text = scene.image_prompt_en
+            if _uncertain(text) or _NONLITERAL.search(text):
+                abstentions.append(f"scene_{scene.index}_reference_mentions_ambiguous")
+                continue
+            mention = next((m for m in _ACTOR_MENTION.finditer(text)
+                if _EN_CANONICAL.get(m.group(1).lower(), m.group(1).lower()) == kind), None)
+            if mention is None:
+                continue
+            evidence = (CharacterEvidence(source="original_summary", location=(), quote=source_quote),
+                CharacterEvidence(source="storyboard", location=("characters", position, "visual"), quote=quote),
+                CharacterEvidence(source="storyboard", location=("scenes", i, "image_prompt_en"), quote=mention.group()))
+            for refs, owner, location in [(scene.characters, "storyboard", ("scenes", i, "characters")),
+                                         (prompt.character_ids, "scene_prompts", (i, "character_ids"))]:
+                if character.id not in refs:
+                    issues.append(ContentIssue(code="SCENE_CHARACTER_REFERENCE_MISSING", source=owner,
+                        location=location, expected_character_id=character.id, actual_references=tuple(refs),
+                        evidence=evidence, message="Explicit depicted actor has a unique independently anchored catalog ID missing from references."))
+    return issues, abstentions
 
 
 def check_content_consistency(summary: str, storyboard: Storyboard, prompts: list[ScenePrompt]) -> ContentConsistencyReport:
@@ -206,5 +274,13 @@ def check_content_consistency(summary: str, storyboard: Storyboard, prompts: lis
                             evidence=(CharacterEvidence(source="original_summary", location=(), quote=help_frames[0].group()),
                                       CharacterEvidence(source=source, location=location, quote=match.group())),
                             message="Single literal help relation has its helper and recipient reversed."))
+    catalog_issues, catalog_abstentions = _catalog_reference_issues(summary, board, prompts, source_safe)
+    # Existing primary-subject checks can report the same missing reference.
+    seen = {(i.code, i.source, i.location, i.expected_character_id) for i in issues}
+    for issue in catalog_issues:
+        key = (issue.code, issue.source, issue.location, issue.expected_character_id)
+        if key not in seen:
+            issues.append(issue)
+            seen.add(key)
     return ContentConsistencyReport(issues=tuple(issues), ending=ending, observed_ending_cues=observed,
-        unobserved_ending_cues=unobserved, abstentions=tuple(abstentions))
+        unobserved_ending_cues=unobserved, abstentions=tuple(abstentions + catalog_abstentions))
