@@ -44,7 +44,7 @@ def isolated_ui(monkeypatch, tmp_path):
         monkeypatch.setattr(socket.socket, name, denied)
 
 
-def setup(p, tmp_path, outputs=None, image_error=None, prompt_stage=None):
+def setup(p, tmp_path, outputs=None, image_error=None, prompt_stage=None, allow_uncertain_language=False):
     rig = runtime_factory.__wrapped__()(*(outputs if outputs is not None else [json.dumps(p, ensure_ascii=False)]))
     loads, calls = [], []
     def generate(**kwargs):
@@ -59,7 +59,8 @@ def setup(p, tmp_path, outputs=None, image_error=None, prompt_stage=None):
                                pipeline_loader=load, generator_factory=lambda device, seed: seed)
     pipeline = build_pipeline(PipelineConfig(story_backend="qwen", image_backend="sdxl",
         story_device="cuda:0", image_device="cuda:1", output_dir=tmp_path / "render"),
-        qwen_loader=rig.loader, image_backend=images, prompt_stage=prompt_stage)
+        qwen_loader=rig.loader, image_backend=images, prompt_stage=prompt_stage,
+        allow_uncertain_language=allow_uncertain_language)
     return pipeline, rig, loads, calls
 
 
@@ -79,7 +80,7 @@ def test_initial_repair_exhaustion_and_exact_call_accounting(tmp_path, broken):
     assert data["repair_attempts"] == min(broken, 2) and data["initial_attempts"] == 1
     assert data["internal_model_generate_count"] is None
     assert data["configuration"]["prompt_profile"] == "character_grounded"
-    assert data["configuration"]["initial_prompt_version"] == "storyboard-v1.3-character-grounded-001"
+    assert data["configuration"]["initial_prompt_version"] == "storyboard-v1.4-character-grounded-001"
     assert data["attempts"][0]["raw_output"] == outputs[0]
     assert data["attempts"][0]["validation_report"] is not None
     if broken:
@@ -329,3 +330,51 @@ def test_opt_in_record_preserves_verbatim_raw_and_independent_summary(tmp_path):
     assert data["original_summary"] == p["summary"]
     assert data["attempts"][0]["raw_output"] == raw
     assert data["attempts"][0]["raw_sha256"] == hashlib.sha256(raw.encode()).hexdigest()
+
+
+@pytest.mark.parametrize("allow", [False, True])
+def test_operator_opt_in_uncertain_language_is_recorded_and_unsupported_still_blocked(tmp_path, allow):
+    from src.storyboard.visual_text_policy import check_text
+    p = payload()
+    visual = "A gardener carefully polishes the lacquered chair."
+    assert check_text(visual, ("visual",), original_summary=p["summary"]).status == "uncertain"
+    p["characters"][0]["visual"] = visual
+    pipeline, rig, loads, calls = setup(p, tmp_path, allow_uncertain_language=allow)
+    out = app.run_generation(pipeline, p["summary"], expected_image_backend="sdxl")
+    data = records()[0]
+    assert data["gates"]["language"]["execution_state"] == "completed"
+    assert data["gates"]["language"]["status"] == ("uncertain_advisory" if allow else "uncertain")
+    assert out.ok is allow
+    assert len(calls) == (4 if allow else 0)
+    assert data["sdxl_scene_calls"] == len(calls)
+    if allow:
+        assert data["gates"]["language"]["operator_override"] is True
+        assert data["gates"]["language"]["strict_policy_blocked"] is True
+        assert data["gates"]["language"]["blocked"] is False
+        assert "language=uncertain_advisory" in out.run_info
+        assert data["gates"]["language"]["semantic_validity"] == "not_checked"
+        assert data["semantic_validity"] == "not_checked"
+        events = [e for e in data["events"] if e["kind"] == "language_advisory"]
+        assert len(events) == 1 and events[0]["data"]["reason"] == "operator_opt_in_uncertain"
+    else:
+        assert data["gates"]["language"]["blocked"] is True
+        assert not data["gates"]["language"].get("operator_override", False)
+        assert not loads
+        assert not any(e["kind"] == "language_advisory" for e in data["events"])
+    assert len(rig.model.calls) == 1 and data["repair_attempts"] == 0
+    assert data["configuration"]["allow_uncertain_language"] is allow
+
+
+@pytest.mark.parametrize("allow", [False, True])
+def test_uncertain_opt_in_never_allows_explicit_vietnamese_clause(tmp_path, allow):
+    p = payload()
+    p["characters"][0]["visual"] = "Một người mặc áo xanh."
+    pipeline, rig, loads, calls = setup(p, tmp_path, allow_uncertain_language=allow)
+    out = app.run_generation(pipeline, p["summary"], expected_image_backend="sdxl")
+    data = records()[0]
+    assert not out.ok and not loads and not calls
+    assert data["gates"]["language"]["status"] == "unsupported"
+    assert data["gates"]["language"]["blocked"] is True
+    assert not data["gates"]["language"].get("operator_override", False)
+    assert not any(e["kind"] == "language_advisory" for e in data["events"])
+    assert len(rig.model.calls) == 1 and data["repair_attempts"] == 0
