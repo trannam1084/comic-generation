@@ -189,6 +189,8 @@ def observe(output: Path):
     from src.story_generator.repair import BoundedRepairController
     from src.image_generator.sdxl_generator import SDXLImageGenerator
     from src.pipeline import ComicPipeline
+    from src import pipeline as pipeline_module
+    from src.storyboard.content_consistency import ContentConsistencyError
     state = {'counts': {'pipeline':0,'controller':0,'initial':0,'repair':0,'sdxl_scene':0,'load_public':0},
              'observation_errors': [], 'backend_calls': [], 'controller_result': None,
              'comic_result': None, 'first_successful_public_load_wall_seconds': None,
@@ -276,14 +278,21 @@ def observe(output: Path):
         except Exception as exc:state['observation_errors'].append(type(exc).__name__)
         return result
     pipeline_original=ComicPipeline.generate
+    content_original=pipeline_module.check_content_consistency
+    def content(*args,**kwargs):
+        report=content_original(*args,**kwargs)
+        save('content_gate.json',report.model_dump(mode='json'))
+        return report
     def pipeline(self,*args,**kwargs):
         guard('pipeline',1)
         try:
             result=pipeline_original(self,*args,**kwargs)
         except Exception as exc:
             from src.storyboard.character_consistency import CharacterConsistencyError
-            if isinstance(exc, CharacterConsistencyError):
+            if isinstance(exc, (CharacterConsistencyError, ContentConsistencyError)):
                 state['semantic_gate_blocked'] = True
+                if isinstance(exc, ContentConsistencyError):
+                    state['content_gate_blocked'] = True
                 save('semantic_gate.json', exc.report.model_dump(mode='json'))
             raise
         state['comic_result']=result
@@ -293,7 +302,8 @@ def observe(output: Path):
         for cls,name,wrapper in [(QwenStoryBackend,'generate',generation(QwenStoryBackend.generate,'initial','last_run')),
                                  (QwenStoryBackend,'generate_repair',generation(QwenStoryBackend.generate_repair,'repair','last_repair')),
                                  (QwenStoryBackend,'load',load),(BoundedRepairController,'generate',controller),
-                                 (SDXLImageGenerator,'generate',image),(ComicPipeline,'generate',pipeline)]:
+                                 (SDXLImageGenerator,'generate',image),(ComicPipeline,'generate',pipeline),
+                                 (pipeline_module,'check_content_consistency',content)]:
             stack.enter_context(patch.object(cls,name,wrapper))
         yield state
 
@@ -305,7 +315,7 @@ def create_archive(root: Path) -> Path:
         raise FileExistsError('Evidence archive already exists; never overwrite')
     allowed = {'session_manifest.json','runtime_audit.json','approval.json','outcome.json','controller_result.json',
                'controller_failure.json','accepted_storyboard.json','scene_prompts.json','timing_summary.json',
-               'semantic_gate.json'}
+               'semantic_gate.json','content_gate.json'}
     members=[]
     for path in root.rglob('*'):
         if not path.is_file():continue
@@ -366,11 +376,14 @@ def execute(plan: dict, root: Path, *, transport=run_ui_request) -> dict:
         except Exception as exc:
             error_category=type(exc).__name__
             from src.storyboard.character_consistency import CharacterConsistencyError
-            if isinstance(exc, CharacterConsistencyError):
+            from src.storyboard.content_consistency import ContentConsistencyError
+            if isinstance(exc, (CharacterConsistencyError, ContentConsistencyError)):
                 write_json(root/'semantic_gate.json', exc.report.model_dump(mode='json'))
     result=state['comic_result'];controller=state['controller_result']
     if state.get('semantic_gate_blocked'):
         error_category = 'CharacterConsistencyError'
+    if state.get('content_gate_blocked'):
+        error_category = 'ContentConsistencyError'
     success=(response is not None and result is not None and controller is not None and not state['observation_errors']
              and all(c['metadata_verified'] for c in state['backend_calls'])
              and controller.status in {'accepted_initial','accepted_after_repair'}

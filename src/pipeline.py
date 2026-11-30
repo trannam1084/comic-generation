@@ -7,6 +7,7 @@ from typing import Protocol
 from src.image_generator.schemas import GeneratedImage, ScenePrompt
 from src.storyboard.schema import Storyboard
 from src.storyboard.character_consistency import CharacterConsistencyError, check_character_consistency
+from src.storyboard.content_consistency import ContentConsistencyError, check_content_consistency
 
 
 class StoryStage(Protocol):
@@ -109,6 +110,10 @@ class ComicPipeline:
         semantic_report = check_character_consistency(summary, storyboard, prompts)
         if semantic_report.blocked:
             raise CharacterConsistencyError(semantic_report)
+
+        content_report = check_content_consistency(summary, storyboard, prompts)
+        if content_report.blocked:
+            raise ContentConsistencyError(content_report)
 
         images = self._image_generator.generate(list(prompts))
         _check_indexed_list(images, GeneratedImage, "images")
