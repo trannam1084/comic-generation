@@ -84,3 +84,14 @@ git diff --check
 Tests dùng synthetic feedback/scripted continuation, không official Dev/Test data hoặc human annotations. Kiểm tra initial success, deterministic failures rồi repair, second repair, exhaustion, infrastructure failures, one-load/no-retry, metadata isolation, baseline regression và Unicode/data boundary. Chúng chứng minh phần mềm điều phối đúng; không chứng minh repair cải thiện semantic correctness hoặc thực nghiệm Qwen repair thành công. Semantic reviewers vẫn chỉ phục vụ offline analysis; không có semantic-triggered repair hoặc Repair efficacy benchmark.
 
 Kết quả local Task 09C.2: 84 repair prompt/backend tests PASS; 297 existing Qwen/controller/story-prompt/semantic regression tests PASS; full CPU suite 699 PASS, không failed/skipped/errors. pip check PASS. Không thay đổi package versions hoặc chạy GPU/API inference trong task này.
+
+## Grounded array repair v1.2
+
+Factory Qwen dùng `character_grounded`: story `storyboard-v1.2-character-grounded-001`,
+repair `storyboard-repair-v1.2-character-grounded-001`. Lời yêu cầu nhấn mạnh scene
+characters là JSON array kể cả một ID, phân biệt catalog objects với scene ID strings,
+và yêu cầu regenerate toàn bộ Storyboard khi `list_type`/schema error. Xem
+[grounding và evidence](grounded_story_generation.md). Baseline repair v1.0 không đổi.
+Controller, raw preservation, strict schema, hai retries và semantic gate giữ nguyên;
+không convert strings sang lists. Scripted CPU repairs chứng minh wiring; chưa là bằng
+chứng model tự sửa được lỗi array. Schema PASS không phải semantic hoặc GPU E2E PASS.
