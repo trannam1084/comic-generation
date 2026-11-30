@@ -350,16 +350,31 @@ def test_operator_opt_in_uncertain_language_is_recorded_and_unsupported_still_bl
     if allow:
         assert data["gates"]["language"]["operator_override"] is True
         assert data["gates"]["language"]["strict_policy_blocked"] is True
+        assert data["gates"]["language"]["blocked"] is False
+        assert "language=uncertain_advisory" in out.run_info
+        assert data["gates"]["language"]["semantic_validity"] == "not_checked"
+        assert data["semantic_validity"] == "not_checked"
+        events = [e for e in data["events"] if e["kind"] == "language_advisory"]
+        assert len(events) == 1 and events[0]["data"]["reason"] == "operator_opt_in_uncertain"
     else:
         assert data["gates"]["language"]["blocked"] is True
+        assert not data["gates"]["language"].get("operator_override", False)
+        assert not loads
+        assert not any(e["kind"] == "language_advisory" for e in data["events"])
+    assert len(rig.model.calls) == 1 and data["repair_attempts"] == 0
+    assert data["configuration"]["allow_uncertain_language"] is allow
 
 
-def test_uncertain_opt_in_never_allows_explicit_vietnamese_clause(tmp_path):
+@pytest.mark.parametrize("allow", [False, True])
+def test_uncertain_opt_in_never_allows_explicit_vietnamese_clause(tmp_path, allow):
     p = payload()
     p["characters"][0]["visual"] = "Một người mặc áo xanh."
-    pipeline, rig, loads, calls = setup(p, tmp_path, allow_uncertain_language=True)
+    pipeline, rig, loads, calls = setup(p, tmp_path, allow_uncertain_language=allow)
     out = app.run_generation(pipeline, p["summary"], expected_image_backend="sdxl")
     data = records()[0]
     assert not out.ok and not loads and not calls
     assert data["gates"]["language"]["status"] == "unsupported"
     assert data["gates"]["language"]["blocked"] is True
+    assert not data["gates"]["language"].get("operator_override", False)
+    assert not any(e["kind"] == "language_advisory" for e in data["events"])
+    assert len(rig.model.calls) == 1 and data["repair_attempts"] == 0
