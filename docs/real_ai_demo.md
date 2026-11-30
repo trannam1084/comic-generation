@@ -349,3 +349,20 @@ và human review. Không công bố GPU hoặc semantic PASS từ CPU tests.
 Kết quả CPU local của bản sửa: **231 targeted PASS, 1697 full suite PASS**,
 0 failed/skipped. `pip check`, AST/tabnanny, whitespace, secret-pattern và relative
 link checks PASS. Mock CLI PNG 1060×1320 đã được Pillow kiểm tra; không phải ảnh SDXL.
+
+
+## 11. Operator opt-in for language=uncertain (post-PR #57)
+
+The finite language heuristic can return `uncertain` for authentic, grammatical English in free-form Qwen visual descriptions. Three real Kaggle sessions at source `c52b005ef11043f5044e162dce5e33f3ce4ec368` show accepted-after-one-repair, all image attempts blocked before loading SDXL, zero scene calls. Their redacted diagnostics cannot establish the exact prompt text or image correctness.
+
+Default `--real` remains strict: `uncertain` and `unsupported` stop before SDXL. For a **separately authorized** supervised evaluation, the operator may explicitly opt into:
+
+```bash
+python app.py --real --story-device cuda:0 --image-device cuda:1 --allow-uncertain-language
+```
+
+Only `uncertain` is advisory under this flag. `unsupported` still blocks. The private recorder records policy `uncertain_advisory` and `operator_override=true`, retaining `strict_policy_blocked=true` to show the strict gate would have rejected the input. `supported_english` requires no override. The option is invalid in demo/offline mode.
+
+This opt-in is **not** language validation, translation, semantic repair or evidence of visual quality. Unrecognized Vietnamese/mixed text can still be classified `uncertain` and may reach SDXL. Only use with permission to consume GPU, human review of storyboard/prompt outputs where available, and explicit acknowledgement of this limitation. Never automatically use it for untrusted public input or claim that a comic is semantically correct.
+
+CPU regressions verify four injected SDXL calls for an opt-in `uncertain` mock storyboard, while an explicit Vietnamese clause remains a hard block. They do **not** establish actual Kaggle inference success, prompt fidelity, or cross-panel character consistency.

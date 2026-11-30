@@ -27,8 +27,11 @@ def build_pipeline(
     renderer_backend: ComicRenderer | None = None,
     qwen_loader: Callable[..., tuple[Any, Any, Any]] | None = None,
     story_prompt_profile: str = "character_grounded",
+    allow_uncertain_language: bool = False,
 ) -> ComicPipeline:
     """Explicit dependencies ưu tiên default constructors; config không đọc environment/YAML."""
+    if type(allow_uncertain_language) is not bool:
+        raise TypeError("allow_uncertain_language phải là bool.")
     if qwen_loader is not None and not callable(qwen_loader):
         raise TypeError("qwen_loader phải là callable test loader.")
     from src.story_generator.grounded_prompts import prompt_builders
@@ -77,8 +80,10 @@ def build_pipeline(
         ImageStageAdapter(image_backend, base_seed=config.base_seed),
         RenderStageAdapter(renderer_backend if renderer_backend is not None else ComicRenderer(), output_root=config.output_root),
         enforce_english=config.image_backend == "sdxl",
+        allow_uncertain_language=allow_uncertain_language and config.image_backend == "sdxl",
         provenance={
             "story_backend": config.story_backend, "image_backend": config.image_backend,
+            "allow_uncertain_language": allow_uncertain_language and config.image_backend == "sdxl",
             "story_device": config.resolved_story_device, "image_device": config.resolved_image_device,
             "prompt_profile": story_prompt_profile,
             "initial_prompt_version": prompt_builders(story_prompt_profile)[1],

@@ -48,17 +48,19 @@ def test_sdxl_factory_is_lazy_and_keeps_mock_default(monkeypatch, tmp_path):
     assert ("diffusers" in sys.modules) == already_loaded
 
 
-def test_app_real_pipeline_uses_explicit_config(monkeypatch):
+@pytest.mark.parametrize("allow", [None, False, True])
+def test_app_real_pipeline_uses_explicit_config(monkeypatch, allow):
     captured = []
 
-    def factory(config):
-        captured.append(config)
+    def factory(config, *, allow_uncertain_language):
+        captured.append((config, allow_uncertain_language))
         return object()
 
     monkeypatch.setattr(app, "build_pipeline", factory)
-    pipeline, config = app.build_real_pipeline()
+    kwargs = {} if allow is None else {"allow_uncertain_language": allow}
+    pipeline, config = app.build_real_pipeline(**kwargs)
     assert pipeline is not None
-    assert captured == [config]
+    assert captured == [(config, False if allow is None else allow)]
     assert (config.story_backend, config.image_backend) == ("qwen", "sdxl")
     assert (config.resolved_story_device, config.resolved_image_device) == ("cuda:0", "cuda:1")
     assert config.max_retries == 2
@@ -142,3 +144,29 @@ def test_offline_cli_never_builds_or_calls_pipeline(monkeypatch, tmp_path):
     assert len(output) == 1
     assert output[0]["server_port"] == 7892
     assert output[0]["allowed_paths"] == [str(tmp_path.resolve())]
+
+
+@pytest.mark.parametrize("invalid", [None, 0, 1, "false", "true"])
+def test_uncertain_language_opt_in_rejects_non_bool_before_build(invalid):
+    with pytest.raises(TypeError, match="allow_uncertain_language"):
+        build_pipeline(allow_uncertain_language=invalid)
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_real_cli_forwards_only_explicit_uncertain_language_opt_in(monkeypatch, flag):
+    captured = []
+    def build(**kwargs):
+        captured.append(kwargs)
+        raise RuntimeError("synthetic stop before runtime or UI")
+    monkeypatch.setattr(app, "build_real_pipeline", build)
+    monkeypatch.setattr(app, "validate_real_runtime", lambda *args: None)
+    with pytest.raises(RuntimeError, match="synthetic stop"):
+        app.main(["--real"] + (["--allow-uncertain-language"] if flag else []))
+    assert len(captured) == 1
+    assert captured[0]["allow_uncertain_language"] is flag
+
+
+@pytest.mark.parametrize("mode", ["--demo", "--offline"])
+def test_uncertain_override_not_enabled_for_non_real_modes(mode):
+    with pytest.raises(SystemExit, match="chỉ dùng với --real"):
+        app.main([mode, "--allow-uncertain-language"])

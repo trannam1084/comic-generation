@@ -404,7 +404,8 @@ def build_demo_pipeline() -> tuple[ComicPipeline, PipelineConfig]:
     return build_pipeline(config), config
 
 
-def build_real_pipeline(*, story_device: str = "cuda:0", image_device: str = "cuda:1") -> tuple[ComicPipeline, PipelineConfig]:
+def build_real_pipeline(*, story_device: str = "cuda:0", image_device: str = "cuda:1",
+                        allow_uncertain_language: bool = False) -> tuple[ComicPipeline, PipelineConfig]:
     """Qwen + SDXL thật, mỗi model trên GPU riêng. Constructor không tải weights."""
     config = PipelineConfig(
         story_backend="qwen",
@@ -413,7 +414,7 @@ def build_real_pipeline(*, story_device: str = "cuda:0", image_device: str = "cu
         image_device=image_device,
         output_dir=REAL_OUTPUT_DIR,
     )
-    return build_pipeline(config), config
+    return build_pipeline(config, allow_uncertain_language=allow_uncertain_language), config
 
 
 def validate_real_runtime(story_device: str, image_device: str) -> None:
@@ -555,7 +556,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--offline-dir", type=Path, default=OFFLINE_PREVIEW_DIR)
     parser.add_argument("--share", action="store_true", help="opt-in Gradio tunnel có mật khẩu; chỉ khi nền tảng cho phép")
     parser.add_argument("--record-private-raw", action="store_true", help="chỉ --real: lưu raw/history private khi người vận hành có quyền")
+    parser.add_argument("--allow-uncertain-language", action="store_true", help="chỉ --real: cho qua language=uncertain có ghi diagnostic; unsupported vẫn bị chặn")
     args = parser.parse_args(argv)
+    if args.allow_uncertain_language and not args.real:
+        raise SystemExit("--allow-uncertain-language chỉ dùng với --real.")
     if args.record_private_raw and not args.real:
         raise SystemExit("--record-private-raw chỉ dùng với --real và dữ liệu được phép lưu riêng tư.")
     auth = None
@@ -581,7 +585,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.real:
         # Từ chối cấu hình 1 GPU trước khi tải model; không fallback sang mock.
         pipeline, config = build_real_pipeline(
-            story_device=args.story_device, image_device=args.image_device
+            story_device=args.story_device, image_device=args.image_device,
+            allow_uncertain_language=args.allow_uncertain_language,
         )
         try:
             validate_real_runtime(config.resolved_story_device, config.resolved_image_device)
