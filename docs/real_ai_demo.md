@@ -266,3 +266,86 @@ Chúng không chứng minh GPU memory compatibility, model quality hoặc live d
 AGENTS.md còn các mốc lịch sử: placeholder pipeline, chưa có configuration loader,
 image model chưa chọn và max_new_tokens 256. Không coi chúng là trạng thái hiện tại;
 audit không sửa ownership/rubric hoặc các prompts đã freeze.
+
+## 10. Sửa overblocking của language eligibility — CPU verification
+
+Policy `sdxl-english-eligibility-v2` giữ ba trạng thái `supported_english`,
+`unsupported`, `uncertain`. Chỉ trạng thái đầu cho phép đi tiếp. Đây là điều kiện
+vận hành trong một profile giới hạn, **không phải xác nhận ngôn ngữ tổng quát hoặc
+semantic PASS**. Không đổi Qwen prompts/model/seed, strict schema, ba hard errors
+hay giới hạn hai repairs; language failure không gọi repair.
+
+V1 yêu cầu mỗi từ lạ nằm ngay sau determiner trong một noun slot đơn. Vì vậy các
+cụm English nhiều adjective/noun hoặc preposition ít gặp có thể bị chặn. V2 không
+thêm các từ nội dung vào whitelist để chạy theo từng truyện. Nó giữ vocabulary cũ
+và thêm một tập đóng grammatical prepositions cùng các khung English giới hạn:
+
+- Subject bắt đầu bằng article/determiner hoặc proper name có trong independent
+  summary; tiếp theo có predicate đã được hỗ trợ hoặc mô tả `with`.
+- Subject giới hạn vị trí predicate; mỗi fragment tối đa 80 tokens; ít nhất một
+  nửa tokens phải có bằng chứng lexical/grammatical hoặc tên từ input. Không quá
+  ba tokens chưa biết liên tiếp. Cần ít nhất ba grammatical anchors và một từ
+  nội dung đã hỗ trợ hoặc tên được input xác lập; không nhận chuỗi chỉ có từ lạ
+  xen article/preposition. Đây là ngưỡng heuristic, không phải benchmark.
+- Kiểm tra từng fragment ngăn text ngoài phạm vi ở câu sau mượn English context
+  từ câu trước. Vocabulary cũ và noun-slot đơn vẫn được hỗ trợ.
+- Giữ chặn các Vietnamese constructions có bằng chứng; mixed/unknown text không
+  đủ context tiếp tục abstain/block. Unicode không đồng nghĩa Vietnamese; ASCII
+  không đồng nghĩa English. Tên riêng và loanwords có dấu không tự động bị cấm.
+- Kiểm tra đủ bốn base/final/negative prompts và mọi referenced visual trước
+  image loader. Không dịch, sửa raw hoặc đổi character IDs.
+
+Có thể vẫn false-block English ngoài các khung này hoặc bỏ sót code-switching
+chưa có trong tập nhận diện, đặc biệt ở noun slots. Không dùng gate này như bộ
+phát hiện mọi ngôn ngữ, moderation hoặc bằng chứng chất lượng ảnh. Mục đích của
+bản sửa là **tăng availability có giới hạn**, không chứng minh nội dung tốt hơn.
+
+### Báo cáo gate và bằng chứng ba run
+
+Ba diagnostics thực tế được cung cấp trong ZIP private đều có controller
+`accepted_after_repair`, hai attempts/một repair, language `uncertain` và zero
+SDXL calls. Chúng chứa character/content reports: `blocked=false`, abstentions
+và semantic `not_checked`. Như vậy các gate **đã chạy nhưng abstain**. Không có
+raw summary/prompts vì `raw_capture_authorized=false`; hash không thể khôi phục
+text. Chưa chứng minh English thực tế hợp lệ hoặc bản sửa sẽ unblock cả ba run.
+Các fixture English trong tests là synthetic, không phải raw được dựng lại từ ZIP.
+Không commit ZIP, story text, run IDs hoặc private labels.
+
+Recorder `real-run-diagnostics-v2` thêm `executed` và `execution_state` riêng:
+`not_reached`, `running`, `completed`, `error`. Mỗi gate được gọi đúng một lần;
+exception giữ nguyên và dừng downstream. Report hoàn thành giữ nguyên các trường
+rule/coverage/abstentions, bổ sung status hiển thị:
+
+- Character: `blocked`, `abstained` khi zero comparisons,
+  `checked_with_abstentions` hoặc `checked_not_blocked`.
+- Content: `blocked`, `not_blocked_with_abstentions` hoặc `checked_not_blocked`.
+  Không suy ra số comparisons khi report không cung cấp.
+- Language: giữ nguyên ba trạng thái eligibility và `blocked`.
+
+`checked_not_blocked` chỉ nói các rule không tìm thấy mâu thuẫn; không có semantic
+PASS. Gate lỗi hiển thị `error`; gate sau đó giữ `not_reached`. UI busy trước
+pipeline có thể còn `not_reached`; đọc bản cuối và `finished_utc` để phân biệt.
+Không đưa exception text/raw/story vào logs công khai. Reports cũ không bị sửa
+hoặc được bổ sung giả các trường mới.
+
+### Kiểm chứng và bước tiếp theo
+
+```bash
+python -m pytest tests/test_language_overblocking.py tests/test_real_run_observation.py tests/test_content_consistency.py tests/test_app.py -q
+python -m pytest -q
+python -m pip check
+git diff --check
+```
+
+CPU tests dùng injected backends: kiểm tra uncommon English, proper names,
+accented terms, Vietnamese/mixed clauses, ba field-inventory shapes tổng hợp,
+all-four-scene blocking, controller/raw preservation và trạng thái gate khi
+accepted/blocked/error/not reached. Không model inference hoặc download.
+Sau merge cần freeze exact source/hashes mới và xin approval riêng trước mọi
+Kaggle run; không tái dùng approval/notebook cũ. Visual identity, actor/action,
+key events/ending, ngoại hình xuyên cảnh và caption–ảnh vẫn cần evidence thực
+và human review. Không công bố GPU hoặc semantic PASS từ CPU tests.
+
+Kết quả CPU local của bản sửa: **231 targeted PASS, 1697 full suite PASS**,
+0 failed/skipped. `pip check`, AST/tabnanny, whitespace, secret-pattern và relative
+link checks PASS. Mock CLI PNG 1060×1320 đã được Pillow kiểm tra; không phải ảnh SDXL.

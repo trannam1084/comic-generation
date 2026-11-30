@@ -9,7 +9,7 @@ from src.storyboard.schema import Storyboard
 from src.storyboard.character_consistency import CharacterConsistencyError, check_character_consistency
 from src.storyboard.content_consistency import ContentConsistencyError, check_content_consistency
 from src.storyboard.visual_text_policy import check_storyboard_text, VisualTextPolicyError
-from src.run_observation import record_event, record_gate, record_output
+from src.run_observation import record_event, observe_gate, record_output
 
 
 class StoryStage(Protocol):
@@ -113,19 +113,16 @@ class ComicPipeline:
             raise PipelineContractError("prompts", "PromptBuilder đã mutate Storyboard input.")
         _check_indexed_list(prompts, ScenePrompt, "prompts")
 
-        semantic_report = check_character_consistency(summary, storyboard, prompts)
-        record_gate("character", semantic_report)
+        semantic_report = observe_gate("character", check_character_consistency, summary, storyboard, prompts)
         if semantic_report.blocked:
             raise CharacterConsistencyError(semantic_report)
 
-        content_report = check_content_consistency(summary, storyboard, prompts)
-        record_gate("content", content_report)
+        content_report = observe_gate("content", check_content_consistency, summary, storyboard, prompts)
         if content_report.blocked:
             raise ContentConsistencyError(content_report)
 
         if self._enforce_english:
-            language_report = check_storyboard_text(storyboard, prompts)
-            record_gate("language", language_report)
+            language_report = observe_gate("language", check_storyboard_text, storyboard, prompts)
             if language_report.blocked:
                 raise VisualTextPolicyError(language_report)
 
