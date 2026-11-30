@@ -8,6 +8,8 @@ from src.image_generator.schemas import GeneratedImage, ScenePrompt
 from src.storyboard.schema import Storyboard
 from src.storyboard.character_consistency import CharacterConsistencyError, check_character_consistency
 from src.storyboard.content_consistency import ContentConsistencyError, check_content_consistency
+from src.storyboard.visual_text_policy import check_storyboard_text, VisualTextPolicyError
+from src.run_observation import record_event, record_gate, record_output
 
 
 class StoryStage(Protocol):
@@ -85,14 +87,18 @@ class ComicPipeline:
         prompt_builder: PromptStage,
         image_generator: ImageStage,
         renderer: RenderStage,
+        *, enforce_english: bool = False, provenance: dict | None = None,
     ) -> None:
         self._story_generator = story_generator
         self._prompt_builder = prompt_builder
         self._image_generator = image_generator
         self._renderer = renderer
+        self._enforce_english = enforce_english
+        self._provenance = provenance or {}
 
     def generate(self, summary: str) -> ComicResult:
         """Giữ nguyên exception từ dependencies; chỉ thêm lỗi kiểm tra contract."""
+        record_event("configuration", self._provenance)
         generated = self._story_generator.generate(summary)
         if not isinstance(generated, Storyboard):
             raise PipelineContractError("story", "Story Generator phải trả shared Storyboard.")
@@ -108,12 +114,20 @@ class ComicPipeline:
         _check_indexed_list(prompts, ScenePrompt, "prompts")
 
         semantic_report = check_character_consistency(summary, storyboard, prompts)
+        record_gate("character", semantic_report)
         if semantic_report.blocked:
             raise CharacterConsistencyError(semantic_report)
 
         content_report = check_content_consistency(summary, storyboard, prompts)
+        record_gate("content", content_report)
         if content_report.blocked:
             raise ContentConsistencyError(content_report)
+
+        if self._enforce_english:
+            language_report = check_storyboard_text(storyboard, prompts)
+            record_gate("language", language_report)
+            if language_report.blocked:
+                raise VisualTextPolicyError(language_report)
 
         images = self._image_generator.generate(list(prompts))
         _check_indexed_list(images, GeneratedImage, "images")
@@ -135,4 +149,5 @@ class ComicPipeline:
         if not comic_path.is_file() or comic_path.stat().st_size == 0:
             raise PipelineContractError("render", "Artifact phải là file tồn tại và không rỗng.")
 
+        record_output(storyboard, prompts, images, comic_path)
         return ComicResult(storyboard, prompts, images, comic_path)

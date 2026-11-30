@@ -21,6 +21,7 @@ from PIL import Image, ImageStat
 
 from .image_generator import BaseImageGenerator
 from .schemas import GeneratedImage, ScenePrompt
+from src.run_observation import record_event
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +161,7 @@ class SDXLImageGenerator(BaseImageGenerator):
             if hook is not None and not callable(hook):
                 raise TypeError(f"{label} phải là callable")
         self.config = config if config is not None else SDXLConfig()
+        self.execution_mode = "injected" if pipeline_loader is not None else "diffusers"
         self._loader = pipeline_loader if pipeline_loader is not None else _load_pipeline
         self._generator_factory = generator_factory if generator_factory is not None else _make_generator
         self._pipeline: Any = None
@@ -213,6 +215,7 @@ class SDXLImageGenerator(BaseImageGenerator):
         return image
 
     def generate(self, prompt: ScenePrompt, seed: int) -> GeneratedImage:
+        record_event("sdxl_generate", {"execution_mode": self.execution_mode})
         if not isinstance(prompt, ScenePrompt):
             raise ValueError("prompt phải là ScenePrompt")
         if (type(prompt.scene_index) is not int or prompt.scene_index not in (1, 2, 3, 4)
@@ -230,15 +233,20 @@ class SDXLImageGenerator(BaseImageGenerator):
         pipeline = self._ensure_loaded()
         generator = self._generator_factory(self.config.device, seed)
         start = time.perf_counter()
-        output = pipeline(
-            prompt=prompt.prompt,
-            negative_prompt=prompt.negative_prompt,
-            num_inference_steps=self.config.num_inference_steps,
-            guidance_scale=self.config.guidance_scale,
-            height=self.config.height,
-            width=self.config.width,
-            generator=generator,
-        )
+        try:
+            output = pipeline(
+                prompt=prompt.prompt,
+                negative_prompt=prompt.negative_prompt,
+                num_inference_steps=self.config.num_inference_steps,
+                guidance_scale=self.config.guidance_scale,
+                height=self.config.height,
+                width=self.config.width,
+                generator=generator,
+            )
+        finally:
+            record_event("sdxl_call", {"scene_index": prompt.scene_index, "seed": seed,
+                                      "model_id": self.config.repo_id, "revision": self.config.revision,
+                                      "execution_mode": self.execution_mode})
         image = self._check_image(getattr(output, "images", None))
         elapsed = time.perf_counter() - start
         logger.info("[sdxl] cảnh %d, seed=%d, %.2fs", prompt.scene_index, seed, elapsed)

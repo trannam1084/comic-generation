@@ -18,9 +18,10 @@ import logging
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
+from uuid import uuid4
 
 from src.configuration import PipelineConfig
 from src.factory import build_pipeline
@@ -28,6 +29,7 @@ from src.pipeline import ComicPipeline, ComicResult, PipelineContractError
 from src.pipeline_adapters import StoryStageError
 from src.image_generator.image_generator import validate_scene_prompts
 from src.storyboard.schema import Storyboard
+from src.run_observation import RunRecorder, RecordingError, observe_run, source_identity, record_event
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,7 @@ ROOT = Path(__file__).resolve().parent
 OUTPUT_DIR = ROOT / "outputs"
 DEMO_OUTPUT_DIR = OUTPUT_DIR / "demo_ui"
 REAL_OUTPUT_DIR = OUTPUT_DIR / "real_ui"
+PRIVATE_RUN_DIR = OUTPUT_DIR / "private_real_runs"
 OFFLINE_PREVIEW_DIR = OUTPUT_DIR / "offline_previews"
 EXAMPLE_STORYBOARD = ROOT / "examples" / "storyboard.json"
 
@@ -71,6 +74,10 @@ class UIOutput:
 
 class _InvalidResult(ValueError):
     """Kết quả pipeline không đạt kiểm tra tối thiểu của UI."""
+
+    def __init__(self, message: str, category: str = "result"):
+        super().__init__(message)
+        self.category = category if category in {"comic_path", "images", "prompts", "unreadable"} else "result"
 
 
 # ---------------------------------------------------------------------------
@@ -115,6 +122,17 @@ def _describe(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {safe}" if safe else type(exc).__name__
 
 
+def _public_error_name(exc: BaseException) -> str:
+    """Only standard error types/canonical stage errors, never arbitrary backend text."""
+    name = type(exc).__name__
+    if type(exc).__module__ == "builtins" or name in {
+        "ImageGenerationError", "CharacterConsistencyError", "ContentConsistencyError",
+        "VisualTextPolicyError", "RecordingError",
+    }:
+        return name
+    return "BackendError"
+
+
 def _validate_result(result: object, *, expected_image_backend: str | None = None) -> None:
     """Kiểm tra tối thiểu trước khi báo thành công. Thông báo lỗi không chứa đường dẫn."""
     comic_path = getattr(result, "comic_path", None)
@@ -124,9 +142,9 @@ def _validate_result(result: object, *, expected_image_backend: str | None = Non
     except (TypeError, OSError):
         usable = False
     if not usable:
-        raise _InvalidResult("comic_path không tồn tại hoặc là file rỗng")
+        raise _InvalidResult("comic_path không tồn tại hoặc là file rỗng", "comic_path")
     if not isinstance(result, ComicResult) or path.is_symlink():
-        raise _InvalidResult("Kết quả không đọc được: cần ComicResult và comic PNG hợp lệ")
+        raise _InvalidResult("Kết quả không đọc được: cần ComicResult và comic PNG hợp lệ", "unreadable")
     from PIL import Image
 
     with Image.open(path) as comic:
@@ -139,7 +157,7 @@ def _validate_result(result: object, *, expected_image_backend: str | None = Non
         items = getattr(result, name, None)
         if not isinstance(items, (list, tuple)) or len(items) != EXPECTED_PANELS:
             got = len(items) if isinstance(items, (list, tuple)) else "không phải danh sách"
-            raise _InvalidResult(f"cần đúng {EXPECTED_PANELS} {name}, nhận {got}")
+            raise _InvalidResult(f"cần đúng {EXPECTED_PANELS} {name}, nhận {got}", name)
 
     scenes = getattr(getattr(result, "storyboard", None), "scenes", None)
     if not isinstance(scenes, (list, tuple)) or len(scenes) != EXPECTED_PANELS:
@@ -186,7 +204,7 @@ def _format_result(result: ComicResult, elapsed_sec: float) -> UIOutput:
     )
 
 
-def run_generation(pipeline: PipelineLike, summary: object, *, expected_image_backend: str | None = None) -> UIOutput:
+def _run_generation(pipeline: PipelineLike, summary: object, *, expected_image_backend: str | None = None) -> UIOutput:
     """Gọi pipeline và định dạng kết quả. Lỗi được báo rõ nhưng đã lọc, không thay bằng ảnh giả."""
     if not isinstance(summary, str) or not summary.strip():
         return _error("Vui lòng nhập tóm tắt truyện trước khi tạo.")
@@ -199,7 +217,11 @@ def run_generation(pipeline: PipelineLike, summary: object, *, expected_image_ba
         result = pipeline.generate(summary)
     except StoryStageError as exc:
         # Không bao giờ dùng str(exc), exc.result, exc.attempts hay __cause__: có thể chứa raw output.
-        category = sanitize_message(getattr(exc, "category", "không rõ"))
+        category = getattr(exc, "category", "unknown_failure")
+        if category not in {"input_failure", "backend_failure", "backend_error", "budget_exhausted", "controller_exception",
+                            "invalid_controller_result", "invalid_accepted_result"}:
+            category = "unknown_failure"
+        record_event("failure", {"stage": "story", "category": category})
         logger.error("Bước tạo truyện thất bại (loại: %s)", category)
         return _error(
             f"Bước tạo truyện thất bại (loại: {category}). "
@@ -207,11 +229,15 @@ def run_generation(pipeline: PipelineLike, summary: object, *, expected_image_ba
         )
     except PipelineContractError as exc:
         # Chỉ ghi thông điệp đã lọc, không ghi traceback (có thể chứa đường dẫn nội bộ).
-        logger.error("Pipeline trả dữ liệu sai hợp đồng: %s", _describe(exc))
-        return _error(f"Dữ liệu giữa các bước không hợp lệ ({sanitize_message(exc)}).")
+        record_event("failure", {"stage": "contract", "category": "PipelineContractError"})
+        logger.error("Pipeline trả dữ liệu sai hợp đồng (PipelineContractError).")
+        stage = exc.stage if exc.stage in {"story", "prompts", "images", "render"} else "contract"
+        return _error(f"Dữ liệu giữa các bước không hợp lệ ({stage}: PipelineContractError).")
     except Exception as exc:  # noqa: BLE001 - hiển thị lỗi (đã lọc) cho người dùng, không nuốt lỗi
-        logger.error("Pipeline thất bại: %s", _describe(exc))
-        return _error(f"Không tạo được truyện tranh ({_describe(exc)})")
+        category = _public_error_name(exc)
+        record_event("failure", {"stage": "pipeline", "category": category})
+        logger.error("Pipeline thất bại (%s).", category)
+        return _error(f"Không tạo được truyện tranh ({category}).")
 
     elapsed = time.perf_counter() - start
     try:
@@ -220,11 +246,53 @@ def run_generation(pipeline: PipelineLike, summary: object, *, expected_image_ba
             raise _InvalidResult("Summary không khớp input gốc")
         return _format_result(result, elapsed)
     except _InvalidResult as exc:
-        logger.error("Kết quả pipeline không đạt kiểm tra tối thiểu: %s", sanitize_message(exc))
-        return _error(f"Kết quả pipeline không hợp lệ ({sanitize_message(exc)}).")
+        record_event("failure", {"stage": "result", "category": "InvalidResult"})
+        logger.error("Kết quả pipeline không đạt kiểm tra tối thiểu (InvalidResult).")
+        reason = {"comic_path": "comic_path không hợp lệ", "images": "images không hợp lệ",
+                  "prompts": "prompts không hợp lệ", "unreadable": "Kết quả không đọc được"}.get(exc.category, "InvalidResult")
+        return _error(f"Kết quả pipeline không hợp lệ ({reason}).")
     except Exception as exc:  # noqa: BLE001
-        logger.error("Không đọc được kết quả pipeline: %s", _describe(exc))
-        return _error(f"Pipeline trả kết quả không đọc được ({_describe(exc)})")
+        category = _public_error_name(exc)
+        record_event("failure", {"stage": "result", "category": category})
+        logger.error("Không đọc được kết quả pipeline (%s).", category)
+        return _error(f"Pipeline trả kết quả không đọc được ({category}).")
+
+
+def _new_recorder(summary, record_private_raw, request_id):
+    return RunRecorder(PRIVATE_RUN_DIR, served_roots=(REAL_OUTPUT_DIR, DEMO_OUTPUT_DIR, OFFLINE_PREVIEW_DIR),
+                       source=source_identity(ROOT), summary=summary, raw_allowed=record_private_raw, run_id=request_id)
+
+
+def run_generation(pipeline: PipelineLike, summary: object, *, expected_image_backend: str | None = None,
+                   record_private_raw: bool = False, _recorder: RunRecorder | None = None) -> UIOutput:
+    """Real UI requests get private diagnostics; mock/offline do not record stories."""
+    if expected_image_backend != "sdxl":
+        return _run_generation(pipeline, summary, expected_image_backend=expected_image_backend)
+    recorder = _recorder
+    request_id = recorder.run_id if recorder is not None else uuid4().hex
+    try:
+        if recorder is None:
+            recorder = _new_recorder(summary, record_private_raw, request_id)
+        if recorder.data["finished_utc"] is not None:
+            raise RecordingError()
+        with observe_run(recorder):
+            started = time.perf_counter()
+            output = _run_generation(pipeline, summary, expected_image_backend=expected_image_backend)
+            record_event("pipeline_wall", {"seconds": time.perf_counter() - started})
+            if output.ok and recorder.data["output_provenance"] is None:
+                path = Path(output.comic_path)
+                record_event("output", {"comic_path": str(path), "comic_sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+            failures = [e["data"]["category"] for e in recorder.data["events"] if e["kind"] == "failure"]
+            recorder.finish("technical_complete_semantic_not_checked" if output.ok else
+                            (failures[-1] if failures else "input_failure"))
+        status = output.status + f" [run_id={recorder.run_id}]"
+        if output.ok:
+            status += " Hoàn tất kỹ thuật; ngữ nghĩa chưa được xác nhận."
+        return replace(output, status=status, run_info=output.run_info + "\n" + recorder.public_summary())
+    except RecordingError:
+        logger.error("Diagnostic private không khả dụng; lần chạy dừng.")
+        suffix = f" run_id={request_id}"
+        return _error("Không ghi được diagnostic private; không tiếp tục generation." + suffix)
 
 
 def load_example_summary() -> str | None:
@@ -239,7 +307,7 @@ def load_example_summary() -> str | None:
     return summary if isinstance(summary, str) else None
 
 
-def create_demo(pipeline: PipelineLike, *, demo_mode: bool):
+def create_demo(pipeline: PipelineLike, *, demo_mode: bool, record_private_raw: bool = False):
     """Dựng giao diện Gradio quanh một pipeline. Import gradio trễ để test CPU không cần gradio.
 
     demo_mode bắt buộc (keyword-only): người gọi phải quyết định có hiện biểu ngữ DEMO hay không.
@@ -283,8 +351,28 @@ def create_demo(pipeline: PipelineLike, *, demo_mode: bool):
         outputs = [status_box, gallery, comic_image, download, storyboard_box, prompts_box, info_box]
 
         def on_click(summary: str):
-            yield status_prefix + BUSY_MESSAGE, [], None, None, "", "", ""
-            out = run_generation(pipeline, summary, expected_image_backend="mock" if is_demo else "sdxl")
+            prepared = None
+            if not is_demo:
+                request_id = uuid4().hex
+                try:
+                    prepared = _new_recorder(summary, record_private_raw, request_id)
+                except RecordingError:
+                    yield f"LỖI: Diagnostic private không khả dụng. run_id={request_id}", [], None, None, "", "", ""
+                    return
+            try:
+                busy = status_prefix + BUSY_MESSAGE
+                if prepared is not None:
+                    busy += f" [run_id={prepared.run_id}]"
+                yield busy, [], None, None, "", "", ""
+                out = run_generation(pipeline, summary, expected_image_backend="mock" if is_demo else "sdxl",
+                                     **({"record_private_raw": True} if record_private_raw else {}),
+                                     **({"_recorder": prepared} if prepared is not None else {}))
+            finally:
+                if prepared is not None and prepared.data["finished_utc"] is None and not prepared._failed:
+                    try:
+                        prepared.finish("interrupted_before_completion")
+                    except RecordingError:
+                        logger.error("Diagnostic private bị gián đoạn; không tự thử lại.")
             yield (
                 status_prefix + out.status,
                 out.gallery,
@@ -448,7 +536,8 @@ def launch_kwargs(port: int, output_root: Path, *, share: bool = False,
     if share and (auth is None or not all(isinstance(v, str) and v.strip() for v in auth)):
         raise ValueError("Remote share cần authentication explicit; không mở public UI không mật khẩu.")
     kwargs = {"server_port": port, "server_name": "127.0.0.1",
-              "allowed_paths": [str(Path(output_root).resolve())], "share": share}
+              "allowed_paths": [str(Path(output_root).resolve())], "share": share,
+              "blocked_paths": [str(PRIVATE_RUN_DIR.resolve())]}
     if auth is not None:
         kwargs["auth"] = auth
     return kwargs
@@ -465,7 +554,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=7860)
     parser.add_argument("--offline-dir", type=Path, default=OFFLINE_PREVIEW_DIR)
     parser.add_argument("--share", action="store_true", help="opt-in Gradio tunnel có mật khẩu; chỉ khi nền tảng cho phép")
+    parser.add_argument("--record-private-raw", action="store_true", help="chỉ --real: lưu raw/history private khi người vận hành có quyền")
     args = parser.parse_args(argv)
+    if args.record_private_raw and not args.real:
+        raise SystemExit("--record-private-raw chỉ dùng với --real và dữ liệu được phép lưu riêng tư.")
     auth = None
     if args.share:
         user, password = os.environ.get("COMIC_UI_USER", ""), os.environ.get("COMIC_UI_PASSWORD", "")
@@ -497,9 +589,11 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(sanitize_message(exc)) from None
     else:
         pipeline, config = build_demo_pipeline()
-    demo = create_demo(pipeline, demo_mode=args.demo)
+    demo = create_demo(pipeline, demo_mode=args.demo,
+                       **({"record_private_raw": True} if args.record_private_raw else {}))
     Path(config.output_root).mkdir(parents=True, exist_ok=True)
-    demo.launch(**launch_kwargs(args.port, config.output_root, **remote_options))
+    options = launch_kwargs(args.port, config.output_root, **remote_options)
+    demo.launch(**options)
 
 
 if __name__ == "__main__":
