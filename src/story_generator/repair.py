@@ -123,13 +123,14 @@ def _metadata_snapshot(
         keys = {
             "call_id", "purpose", "model_id", "revision", "prompt_version", "prompt_sha256", "device", "precision",
             "batch_size", "input_tokens", "generated_tokens", "generation_latency_seconds", "peak_allocated_vram_bytes",
-            "hit_max_new_tokens", "error_category", "execution_mode", "gpu_model",
+            "hit_max_new_tokens", "error_category", "execution_mode", "gpu_model", "model_profile", "quantization", "weight_bits", "quantization_verification",
         }
         snapshot = {key: deepcopy(value[key]) for key in keys if key in value}
         nested_keys = {
+            "quantization_settings": {"load_in_4bit", "quant_type", "double_quant", "compute_dtype"},
             "generation_parameters": {"do_sample", "max_new_tokens", "num_beams", "num_return_sequences", "repetition_penalty",
                                       "return_dict_in_generate", "output_scores", "pad_token_id"},
-            "package_versions": {"python", "torch", "transformers", "pydantic", "huggingface-hub", "safetensors"},
+            "package_versions": {"python", "torch", "transformers", "pydantic", "huggingface-hub", "safetensors", "bitsandbytes", "accelerate"},
         }
         for key, allowed in nested_keys.items():
             if isinstance(value.get(key), dict):

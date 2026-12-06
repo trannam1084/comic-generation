@@ -151,3 +151,7 @@ Mỗi lần build Qwen pipeline tạo backend riêng; không global runtime cach
 PR #44 đã nối SDXL vào shared factory. Qwen + SDXL cần hai GPU khác nhau theo **physical index**; `cuda:0`/`cuda:00` cũng bị reject. Factory build vẫn lazy, không import GPU stack hay kiểm tra hardware; CLI real startup guard kiểm tra CUDA/device count trước mở UI. SDXL loader cũng kiểm tra selected device trước download. Cấu hình một GPU cho cả hai chưa được hỗ trợ, không auto offload.
 
 Xem [ba chế độ và GPU approval gates](real_ai_demo.md). Story/Repair prompts và acceptance policy không thay đổi; CPU injected runtimes không phải bằng chứng real Qwen+SDXL inference.
+
+## Experimental model profiles
+
+Nhánh experimental thêm story_model_profile/quantization và image_backend=flux; defaults mock/mock/cpu và baseline pins giữ nguyên. Không đọc ambient .env hoặc tự cài GPU stack. Xem [API, CLI, dependency floors và giới hạn T4](qwen7b_flux_experimental.md). requirements-experimental.txt chưa là GPU-tested lockfile; worker phải audit và được phê duyệt riêng trước download/inference.

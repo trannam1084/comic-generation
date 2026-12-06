@@ -85,6 +85,7 @@ class RunRecorder:
                 "controller_status": "not_reached", "attempt_count": 0,
                 "initial_attempts": 0, "repair_attempts": 0,
                 "sdxl_generate_invocations": 0, "sdxl_scene_calls": 0,
+                "flux_generate_invocations": 0, "flux_scene_calls": 0,
                 "internal_model_generate_count": None, "configuration": None,
                 "attempts": [], "gates": {k: {"status": "not_reached", "executed": False,
                     "execution_state": "not_reached"} for k in
@@ -199,6 +200,10 @@ class RunRecorder:
                 gate["blocked"] = False
                 gate["status"] = "uncertain_advisory"
                 gate["operator_override"] = True
+        elif kind == "flux_generate":
+            self.data["flux_generate_invocations"] += 1
+        elif kind == "flux_call":
+            self.data["flux_scene_calls"] += 1
         elif kind == "sdxl_generate":
             self.data["sdxl_generate_invocations"] += 1
         elif kind == "sdxl_call":
@@ -245,9 +250,29 @@ def record_output(storyboard, prompts, images, comic_path):
                     "elapsed_seconds": i.elapsed_sec,
                     "pixels_sha256": hashlib.sha256(i.image.tobytes()).hexdigest(),
                     "parameters": {k: i.params[k] for k in ("repo_id", "revision", "dtype", "variant",
-                        "scheduler", "num_inference_steps", "guidance_scale", "height", "width", "device") if k in i.params}}
+                        "scheduler", "num_inference_steps", "guidance_scale", "height", "width", "device", "quantization", "offload",
+                        "max_sequence_length", "negative_prompt_policy", "execution_mode", "expected_scheduler",
+                        "peak_allocated_vram_bytes", "process_max_rss_bytes", "quantization_verification") if k in i.params}}
                    for i in images],
     }
+    # Exact source PNGs are private evidence, opt-in together with story/raw retention.
+    # Keep the original panels/comic files contract separate from these additional files.
+    data["source_image_pngs"] = []
+    if recorder.raw_allowed:
+        directory = recorder.directory / "source_images"
+        try:
+            directory.mkdir(mode=0o700)
+            for image in images:
+                target = directory / f"scene_{image.scene_index}.png"
+                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                with os.fdopen(fd, "wb") as stream:
+                    image.image.save(stream, format="PNG")
+                mode = next((e["data"].get("execution_mode") for e in reversed(recorder.data["events"])
+                    if e["kind"] == image.backend + "_generate"), "not_available")
+                data["source_image_pngs"].append({"scene_index": image.scene_index, "backend": image.backend,
+                    "execution_mode": mode, "path": str(target), "sha256": hashlib.sha256(target.read_bytes()).hexdigest()})
+        except Exception as exc:
+            raise RecordingError() from exc
     recorder.event("output", data)
 
 

@@ -1,0 +1,11 @@
+# Optional experimental GPU environment; never installed automatically.
+# Lower bounds are API floors, NOT a tested lockfile. Review the actual CUDA/BnB wheel.
+-r requirements-image.txt
+torch>=2.4
+transformers>=4.46
+diffusers>=0.32.2
+accelerate>=0.31
+huggingface-hub>=0.26
+bitsandbytes>=0.43.3
+sentencepiece>=0.2
+protobuf>=3.20

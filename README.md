@@ -169,6 +169,16 @@ Trên Windows dùng `.\.venv\Scripts\python.exe -m pytest -q`. Lần verificatio
 
 Cấu hình nâng cao dùng `PipelineConfig` và `load_pipeline_config`. Precedence của loader là defaults → YAML → supported environment overrides → explicit caller overrides; không tự đọc `.env`. Mock default retry 0, Qwen default retry 2, explicit retry 0 được giữ nguyên. Lệnh demo luôn dùng CPU mock, không ngầm chuyển sang Qwen. Chi tiết tại [configuration](docs/configuration.md).
 
+### Experimental: Qwen 7B và FLUX schnell
+
+Nhánh `feat/qwen7b-flux-experimental` bổ sung lựa chọn Qwen2.5-7B-Instruct NF4 và
+FLUX.1-schnell FP16/NF4, giữ nguyên Qwen3B + SDXL baseline. Chọn bằng
+`--story-model-profile qwen3b|qwen7b` và `--image-model-profile sdxl|flux` khi dùng
+`--real`. Đây là **CPU-tested integration, GPU NOT VERIFIED**; chưa có bằng chứng
+model mới tốt hơn hoặc chạy ổn định trên hai T4. Không tải weights ở chế độ demo.
+Xem [cấu hình, guards, notebook và benchmark](docs/qwen7b_flux_experimental.md).
+Mọi GPU verification/download cần approval riêng; không cài stack optional tự động.
+
 ## 7. Kết quả thực nghiệm và phân tích
 
 ### Paired B0/B1 development comparison — Task 09D.2B

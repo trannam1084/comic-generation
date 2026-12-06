@@ -1,6 +1,7 @@
 """Orchestration bằng Dependency Injection; không cài đặt image/render backend."""
 
 from dataclasses import dataclass
+from copy import deepcopy
 from pathlib import Path
 from typing import Protocol
 
@@ -96,6 +97,11 @@ class ComicPipeline:
         self._enforce_english = enforce_english
         self._allow_uncertain_language = allow_uncertain_language
         self._provenance = provenance or {}
+
+    @property
+    def provenance(self):
+        """Snapshot public provenance; no mutable global last-result state."""
+        return deepcopy(self._provenance)
 
     def generate(self, summary: str) -> ComicResult:
         """Giữ nguyên exception từ dependencies; chỉ thêm lỗi kiểm tra contract."""

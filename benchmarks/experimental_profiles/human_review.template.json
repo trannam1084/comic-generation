@@ -1,0 +1,24 @@
+{
+  "case_id": null,
+  "run_id": null,
+  "reviewer": null,
+  "review_status": "pending_human_review",
+  "storyboard": {
+    "real_individual_count": null,
+    "no_composite_character": null,
+    "key_events_covered": null,
+    "chronological_order": null,
+    "ending_preserved": null,
+    "caption_prompt_agreement": null,
+    "evidence_findings": []
+  },
+  "images": [
+    {"scene_index":1,"action_alignment":null,"individual_count":null,"caption_alignment":null,"illustration_quality_1_to_5":null,"evidence":null},
+    {"scene_index":2,"action_alignment":null,"individual_count":null,"caption_alignment":null,"illustration_quality_1_to_5":null,"evidence":null},
+    {"scene_index":3,"action_alignment":null,"individual_count":null,"caption_alignment":null,"illustration_quality_1_to_5":null,"evidence":null},
+    {"scene_index":4,"action_alignment":null,"individual_count":null,"caption_alignment":null,"illustration_quality_1_to_5":null,"evidence":null}
+  ],
+  "cross_scene_appearance_consistency": null,
+  "adjudication_status": "not_started",
+  "semantic_verdict": null
+}

@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
+from src.model_profiles import qwen_model, qwen_quantization
 import re
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -35,12 +36,26 @@ class PipelineConfig:
     story_device: str | None = None
     image_device: str | None = None
     cache_dir: str | Path | None = None
+    story_model_profile: str = 'qwen3b'
+    story_quantization: str | None = None
+    flux_quantization: str | None = None
+    flux_offload: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.story_backend) is not str or self.story_backend not in {'mock', 'qwen'}:
             raise ValueError('story_backend chỉ hỗ trợ mock hoặc qwen.')
-        if type(self.image_backend) is not str or self.image_backend not in {'mock', 'sdxl'}:
-            raise ValueError('image_backend chỉ hỗ trợ mock hoặc sdxl; không fallback.')
+        if type(self.image_backend) is not str or self.image_backend not in {'mock', 'sdxl', 'flux'}:
+            raise ValueError('image_backend chỉ hỗ trợ mock, sdxl hoặc flux; không fallback.')
+        qwen_model(self.story_model_profile)
+        qwen_quantization(self.story_model_profile, self.story_quantization)
+        if self.story_backend != 'qwen' and (self.story_model_profile != 'qwen3b' or self.story_quantization is not None):
+            raise ValueError('Story model/quantization explicit chỉ dùng với qwen.')
+        for name, allowed in [('flux_quantization', {'none', 'bnb4'}), ('flux_offload', {'none', 'model'})]:
+            value = getattr(self, name)
+            if value is not None and (type(value) is not str or value not in allowed):
+                raise ValueError(f'{name} không được hỗ trợ.')
+            if value is not None and self.image_backend != 'flux':
+                raise ValueError(f'{name} chỉ dùng với flux.')
         if self.device is not None and (self.story_device is not None or self.image_device is not None):
             raise ValueError('Không kết hợp device alias và story_device/image_device.')
         for name in ['device', 'story_device', 'image_device']:
@@ -57,20 +72,22 @@ class PipelineConfig:
             if self.resolved_image_device != 'cpu':
                 raise ValueError('Mock image chỉ hỗ trợ cpu.')
         elif re.fullmatch(r'cuda:[0-9]+', self.resolved_image_device) is None:
-            raise ValueError('SDXL cần explicit image_device dạng cuda:N.')
-        if (self.story_backend == 'qwen' and self.image_backend == 'sdxl'
+            raise ValueError(f'{self.image_backend.upper()} cần explicit image_device dạng cuda:N.')
+        if (self.story_backend == 'qwen' and self.image_backend in {'sdxl', 'flux'}
                 and int(story.split(':')[1]) == int(self.resolved_image_device.split(':')[1])):
-            raise ValueError('Qwen + SDXL cần hai GPU khác nhau; không chạy chung GPU khi chưa có offloading.')
+            raise ValueError('Qwen + SDXL/FLUX cần hai GPU khác nhau; không chạy chung GPU khi chưa có offloading.')
         if self.max_retries is None:
             object.__setattr__(self, 'max_retries', 2 if self.story_backend == 'qwen' else 0)
         if type(self.max_retries) is not int or self.max_retries < 0:
             raise ValueError('max_retries phải là integer không âm, không nhận bool.')
+        if (self.story_model_profile == 'qwen7b' or self.image_backend == 'flux') and self.max_retries > 2:
+            raise ValueError('Experimental profiles giữ tối đa hai repairs.')
         if type(self.base_seed) is not int:
             raise ValueError('base_seed phải là integer, không nhận bool.')
         _path(self.output_dir, 'output_dir')
         if self.cache_dir is not None:
             _path(self.cache_dir, 'cache_dir')
-            if self.story_backend != 'qwen':
+            if self.story_backend != 'qwen' and self.image_backend != 'flux':
                 raise ValueError('cache_dir chỉ áp dụng cho qwen; không silently ignore trong mock mode.')
 
     @property
@@ -82,6 +99,18 @@ class PipelineConfig:
         return self.image_device if self.image_device is not None else self.device if self.device is not None else 'cpu'
 
     @property
+    def resolved_story_quantization(self) -> str:
+        return qwen_quantization(self.story_model_profile, self.story_quantization)
+
+    @property
+    def resolved_flux_quantization(self) -> str:
+        return self.flux_quantization if self.flux_quantization is not None else 'bnb4'
+
+    @property
+    def resolved_flux_offload(self) -> str:
+        return self.flux_offload if self.flux_offload is not None else 'none'
+
+    @property
     def output_root(self) -> Path:
         return _path(self.output_dir, 'output_dir')
 
@@ -91,13 +120,15 @@ class PipelineConfig:
 
 
 YAML_KEYS = {
-    'story': {'backend': 'story_backend', 'device': 'story_device', 'cache_dir': 'cache_dir'},
-    'image': {'backend': 'image_backend', 'device': 'image_device', 'base_seed': 'base_seed'},
+    'story': {'backend': 'story_backend', 'device': 'story_device', 'cache_dir': 'cache_dir', 'model_profile': 'story_model_profile', 'quantization': 'story_quantization'},
+    'image': {'backend': 'image_backend', 'device': 'image_device', 'base_seed': 'base_seed', 'flux_quantization': 'flux_quantization', 'flux_offload': 'flux_offload'},
     'runtime': {'device': 'device', 'output_dir': 'output_dir', 'max_retries': 'max_retries'},
 }
 ENV_KEYS = {
     'STORY_BACKEND': 'story_backend', 'IMAGE_BACKEND': 'image_backend', 'DEVICE': 'device',
     'STORY_DEVICE': 'story_device', 'IMAGE_DEVICE': 'image_device', 'OUTPUT_DIR': 'output_dir',
+    'STORY_MODEL_PROFILE': 'story_model_profile', 'STORY_QUANTIZATION': 'story_quantization',
+    'FLUX_QUANTIZATION': 'flux_quantization', 'FLUX_OFFLOAD': 'flux_offload',
     'MAX_RETRIES': 'max_retries', 'BASE_SEED': 'base_seed', 'STORY_CACHE_DIR': 'cache_dir',
 }
 
