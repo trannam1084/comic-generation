@@ -11,6 +11,7 @@ from time import perf_counter
 from typing import Any, Callable
 from uuid import uuid4
 
+from src.model_profiles import qwen_model, qwen_quantization
 from .prompts import PROMPT_VERSION, build_story_messages
 from .repair import RepairFeedback
 from .repair_prompts import REPAIR_PROMPT_VERSION, build_repair_messages
@@ -51,6 +52,35 @@ def _load_qwen_components(
     return tokenizer, model, torch
 
 
+def _load_qwen_4bit_components(*, model_id, revision, device, cache_dir):
+    """NF4 on one explicit CUDA device; no auto-map, CPU fallback or post-load .to."""
+    from src.experimental_runtime import check_packages, check_cuda_device, check_download_resources, prepare_hub
+    prepare_hub()
+    check_packages({'torch': (2, 4, 0), 'transformers': (4, 46, 0),
+                    'accelerate': (0, 26, 0), 'bitsandbytes': (0, 43, 3)})
+    import torch
+    check_cuda_device(torch, device, minimum_free_gib=8)
+    check_download_resources(cache_dir, minimum_cache_gib=25, minimum_ram_gib=8)
+    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+    quantization = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type='nf4',
+        bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.float16)
+    tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision, trust_remote_code=False, cache_dir=cache_dir)
+    model = AutoModelForCausalLM.from_pretrained(model_id, revision=revision,
+        torch_dtype=torch.float16, quantization_config=quantization,
+        device_map={'': device}, trust_remote_code=False, use_safetensors=True, cache_dir=cache_dir)
+    return tokenizer, model, torch
+
+
+def _load_qwen_7b_fp16_components(**kwargs):
+    from src.experimental_runtime import prepare_hub, check_packages, check_cuda_device, check_download_resources
+    prepare_hub()
+    check_packages({'torch': (2, 4, 0), 'transformers': (4, 46, 0), 'accelerate': (0, 31, 0)})
+    import torch
+    check_cuda_device(torch, kwargs['device'], minimum_free_gib=18)
+    check_download_resources(kwargs['cache_dir'], minimum_cache_gib=25, minimum_ram_gib=16)
+    return _load_qwen_components(**kwargs)
+
+
 def _package_version(name: str) -> str | None:
     try:
         return version(name)
@@ -70,9 +100,14 @@ class QwenStoryBackend:
         cache_dir: str | None = None,
         loader: Callable[..., tuple[Any, Any, Any]] | None = None,
         prompt_profile: str = "baseline",
+        model_profile: str = "qwen3b",
+        quantization: str | None = None,
     ) -> None:
         prompt_builders(prompt_profile)
         self._prompt_profile = prompt_profile
+        self._model_id, self._revision = qwen_model(model_profile)
+        self._model_profile = model_profile
+        self._quantization = qwen_quantization(model_profile, quantization)
         if not isinstance(device, str) or re.fullmatch(r"cuda:[0-9]+", device) is None:
             raise ValueError("Chọn một GPU rõ ràng dạng cuda:N; không tự phân phối model.")
         if type(max_new_tokens) is not int or max_new_tokens <= 0:
@@ -94,12 +129,18 @@ class QwenStoryBackend:
             "return_dict_in_generate": False,
             "output_scores": False,
         }
-        self._loader = loader if loader is not None else _load_qwen_components
+        self._loader = loader if loader is not None else (_load_qwen_4bit_components if self._quantization == "bnb4" else _load_qwen_7b_fp16_components if model_profile == "qwen7b" else _load_qwen_components)
         self._execution_mode = "injected" if loader is not None else "transformers"
         self._components: tuple[Any, Any, Any] | None = None
         self._last_run: dict[str, Any] | None = None
         self._last_review: dict[str, Any] | None = None
         self._last_repair: dict[str, Any] | None = None
+
+    @property
+    def model_provenance(self):
+        return {"model_id": self._model_id, "revision": self._revision,
+                "model_profile": self._model_profile, "quantization": self._quantization,
+                "compute_dtype": "float16", "weight_bits": 4 if self._quantization == "bnb4" else 16}
 
     @property
     def prompt_profile(self) -> str:
@@ -121,10 +162,11 @@ class QwenStoryBackend:
         if self._components is not None:
             return
         tokenizer, model, runtime = self._loader(
-            model_id=MODEL_ID, revision=MODEL_REVISION,
+            model_id=self._model_id, revision=self._revision,
             device=self._device, cache_dir=self._cache_dir,
         )
-        model.to(self._device)
+        if self._quantization == "none":
+            model.to(self._device)
         model.eval()
         self._components = tokenizer, model, runtime
 
@@ -185,7 +227,12 @@ class QwenStoryBackend:
         if not isinstance(purpose, str) or purpose not in routes:
             raise ValueError("Unsupported inference purpose; không tạo call hoặc load model.")
         run = {
-            "model_id": MODEL_ID, "revision": MODEL_REVISION,
+            "model_id": self._model_id, "revision": self._revision,
+            "model_profile": self._model_profile, "quantization": self._quantization,
+            "weight_bits": 4 if self._quantization == "bnb4" else 16,
+            "quantization_settings": ({"load_in_4bit": True, "quant_type": "nf4", "double_quant": True,
+                                       "compute_dtype": "float16"} if self._quantization == "bnb4" else None),
+            "quantization_verification": "not_available",
             "prompt_version": prompt_version, "purpose": purpose, "call_id": uuid4().hex,
             "generation_parameters": self.generation_parameters,
             "device": self._device, "precision": "float16", "batch_size": 1,
@@ -212,10 +259,14 @@ class QwenStoryBackend:
             if model_config is not None:
                 run["model_generation_config"] = model_config.to_dict()
             measured = self._execution_mode == "transformers"
+            if measured and self._quantization == "bnb4":
+                if getattr(model, "is_loaded_in_4bit", False) is not True:
+                    raise RuntimeError("Qwen NF4 requested but loaded model is not verified4bit; no fallback.")
+                run["quantization_verification"] = "loaded_4bit"
             if measured:
                 run["package_versions"].update({
                     name: _package_version(name)
-                    for name in ("torch", "transformers", "huggingface-hub", "safetensors")
+                    for name in ("torch", "transformers", "huggingface-hub", "safetensors", "bitsandbytes", "accelerate")
                 })
                 run["gpu_model"] = runtime.cuda.get_device_name(self._device)
 

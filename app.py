@@ -266,7 +266,7 @@ def _new_recorder(summary, record_private_raw, request_id):
 def run_generation(pipeline: PipelineLike, summary: object, *, expected_image_backend: str | None = None,
                    record_private_raw: bool = False, _recorder: RunRecorder | None = None) -> UIOutput:
     """Real UI requests get private diagnostics; mock/offline do not record stories."""
-    if expected_image_backend != "sdxl":
+    if expected_image_backend not in {"sdxl", "flux"}:
         return _run_generation(pipeline, summary, expected_image_backend=expected_image_backend)
     recorder = _recorder
     request_id = recorder.run_id if recorder is not None else uuid4().hex
@@ -316,6 +316,10 @@ def create_demo(pipeline: PipelineLike, *, demo_mode: bool, record_private_raw: 
 
     is_demo = bool(demo_mode)
     status_prefix = "[DEMO] " if is_demo else ""
+    provenance = getattr(pipeline, 'provenance', {})
+    provenance = provenance if isinstance(provenance, dict) else {}
+    image_backend = provenance.get('image_backend', 'sdxl')
+    model = (provenance.get('models') or {}).get('qwen') or {}
 
     with gr.Blocks(title="AI Comic Generation (DEMO)" if is_demo else "AI Comic Generation") as demo:
         gr.Markdown(
@@ -325,7 +329,7 @@ def create_demo(pipeline: PipelineLike, *, demo_mode: bool, record_private_raw: 
         if is_demo:
             gr.Markdown(DEMO_BANNER)
         else:
-            gr.Markdown("**Chế độ REAL (experimental):** Qwen sinh Storyboard, SDXL vẽ 4 ảnh. "
+            gr.Markdown(f"**Chế độ REAL (experimental):** Qwen sinh Storyboard, {image_backend.upper()} vẽ 4 ảnh. "
                         "Không fallback khi model gặp lỗi. Structural Validation không xác nhận đúng ngữ nghĩa. "
                         "GPU E2E của bản tích hợp này chưa được nghiệm thu.")
         summary_box = gr.Textbox(
@@ -364,7 +368,7 @@ def create_demo(pipeline: PipelineLike, *, demo_mode: bool, record_private_raw: 
                 if prepared is not None:
                     busy += f" [run_id={prepared.run_id}]"
                 yield busy, [], None, None, "", "", ""
-                out = run_generation(pipeline, summary, expected_image_backend="mock" if is_demo else "sdxl",
+                out = run_generation(pipeline, summary, expected_image_backend="mock" if is_demo else image_backend,
                                      **({"record_private_raw": True} if record_private_raw else {}),
                                      **({"_recorder": prepared} if prepared is not None else {}))
             finally:
@@ -381,8 +385,8 @@ def create_demo(pipeline: PipelineLike, *, demo_mode: bool, record_private_raw: 
                 out.storyboard_json,
                 out.prompts_text,
                 ("Chế độ: MOCK; story=mock; image=mock\n" if is_demo else
-                 "Chế độ: REAL; story=qwen; image=sdxl\n"
-                 "Qwen/Qwen2.5-3B-Instruct @ aa8e72537993ba99e69dfaafa59ed015b17504d1\n") + out.run_info,
+                 f"Chế độ: REAL; story=qwen; image={image_backend}\n"
+                 f"{model.get('id', 'not_available')} @ {model.get('revision', 'not_available')}\n") + out.run_info,
             )
 
         run_button.click(on_click, inputs=summary_box, outputs=outputs, concurrency_limit=1)
@@ -404,16 +408,22 @@ def build_demo_pipeline() -> tuple[ComicPipeline, PipelineConfig]:
     return build_pipeline(config), config
 
 
-def build_real_pipeline(*, story_device: str = "cuda:0", image_device: str = "cuda:1") -> tuple[ComicPipeline, PipelineConfig]:
+def build_real_pipeline(*, story_device: str = "cuda:0", image_device: str = "cuda:1",
+                        allow_uncertain_language: bool = False,
+                        story_model_profile: str = 'qwen3b', image_model_profile: str = 'sdxl',
+                        story_quantization: str | None = None, flux_quantization: str | None = None,
+                        flux_offload: str | None = None, cache_dir: str | None = None) -> tuple[ComicPipeline, PipelineConfig]:
     """Qwen + SDXL thật, mỗi model trên GPU riêng. Constructor không tải weights."""
     config = PipelineConfig(
         story_backend="qwen",
-        image_backend="sdxl",
+        image_backend=image_model_profile,
+        story_model_profile=story_model_profile, story_quantization=story_quantization,
+        flux_quantization=flux_quantization, flux_offload=flux_offload, cache_dir=cache_dir,
         story_device=story_device,
         image_device=image_device,
         output_dir=REAL_OUTPUT_DIR,
     )
-    return build_pipeline(config), config
+    return build_pipeline(config, allow_uncertain_language=allow_uncertain_language), config
 
 
 def validate_real_runtime(story_device: str, image_device: str) -> None:
@@ -544,6 +554,7 @@ def launch_kwargs(port: int, output_root: Path, *, share: bool = False,
 
 
 def main(argv: list[str] | None = None) -> None:
+    global REAL_OUTPUT_DIR, PRIVATE_RUN_DIR
     parser = argparse.ArgumentParser(description="Gradio UI cho AI Comic Generation")
     mode = parser.add_mutually_exclusive_group(required=False)
     mode.add_argument("--demo", action="store_true", help="CPU mock demo (một summary mẫu)")
@@ -555,7 +566,24 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--offline-dir", type=Path, default=OFFLINE_PREVIEW_DIR)
     parser.add_argument("--share", action="store_true", help="opt-in Gradio tunnel có mật khẩu; chỉ khi nền tảng cho phép")
     parser.add_argument("--record-private-raw", action="store_true", help="chỉ --real: lưu raw/history private khi người vận hành có quyền")
+    parser.add_argument("--allow-uncertain-language", action="store_true", help="chỉ --real: cho qua language=uncertain có ghi diagnostic; unsupported vẫn bị chặn")
+    parser.add_argument('--story-model-profile', choices=['qwen3b', 'qwen7b'])
+    parser.add_argument('--image-model-profile', choices=['sdxl', 'flux'])
+    parser.add_argument('--story-quantization', choices=['none', 'bnb4'])
+    parser.add_argument('--flux-quantization', choices=['none', 'bnb4'])
+    parser.add_argument('--flux-offload', choices=['none', 'model'])
+    parser.add_argument('--cache-dir', help='explicit shared HF cache; required for experimental models')
+    parser.add_argument('--output-dir', type=Path, help='real comic root; diagnostics stay in a private sibling')
     args = parser.parse_args(argv)
+    profile_options = {k: getattr(args, k) for k in ('story_model_profile', 'image_model_profile',
+        'story_quantization', 'flux_quantization', 'flux_offload', 'cache_dir') if getattr(args, k) is not None}
+    if (profile_options or args.output_dir is not None) and not args.real:
+        raise SystemExit('Model/cache/output options chỉ dùng với --real.')
+    if args.output_dir is not None:
+        REAL_OUTPUT_DIR = args.output_dir.expanduser().resolve()
+        PRIVATE_RUN_DIR = REAL_OUTPUT_DIR.parent / ('private_' + REAL_OUTPUT_DIR.name + '_runs')
+    if args.allow_uncertain_language and not args.real:
+        raise SystemExit("--allow-uncertain-language chỉ dùng với --real.")
     if args.record_private_raw and not args.real:
         raise SystemExit("--record-private-raw chỉ dùng với --real và dữ liệu được phép lưu riêng tư.")
     auth = None
@@ -581,10 +609,14 @@ def main(argv: list[str] | None = None) -> None:
     if args.real:
         # Từ chối cấu hình 1 GPU trước khi tải model; không fallback sang mock.
         pipeline, config = build_real_pipeline(
-            story_device=args.story_device, image_device=args.image_device
+            story_device=args.story_device, image_device=args.image_device,
+            allow_uncertain_language=args.allow_uncertain_language, **profile_options,
         )
         try:
             validate_real_runtime(config.resolved_story_device, config.resolved_image_device)
+            if config.story_model_profile != 'qwen3b' or config.image_backend == 'flux' or config.resolved_story_quantization != 'none':
+                from src.experimental_runtime import validate_experimental_runtime
+                validate_experimental_runtime(config)
         except (ValueError, RuntimeError) as exc:
             raise SystemExit(sanitize_message(exc)) from None
     else:

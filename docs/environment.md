@@ -130,3 +130,7 @@ Project .venv hiện có Python 3.12, Gradio 6.32.0, Pillow 13.0.0, Pydantic 2.1
 - `python app.py --real --story-device cuda:0 --image-device cuda:1`: hai GPUs, explicit selection, lazy model loading. Không được coi CPU tests là GPU E2E evidence.
 
 Chạy `python -m pip check` trước khi thử môi trường GPU; không tự đổi package versions khi mismatch. Model IDs/revisions, deployment và kế hoạch xin duyệt ở [real_ai_demo.md](real_ai_demo.md). Gradio share mặc định tắt; nếu platform cho phép, chỉ opt-in với authentication từ Secrets và không đưa private data lên tunnel.
+
+## Optional Qwen7B/FLUX environment
+
+Nhánh experimental thêm story_model_profile/quantization và image_backend=flux; defaults mock/mock/cpu và baseline pins giữ nguyên. Không đọc ambient .env hoặc tự cài GPU stack. Xem [API, CLI, dependency floors và giới hạn T4](qwen7b_flux_experimental.md). requirements-experimental.txt chưa là GPU-tested lockfile; worker phải audit và được phê duyệt riêng trước download/inference.

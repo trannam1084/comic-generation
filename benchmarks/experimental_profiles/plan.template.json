@@ -1,0 +1,33 @@
+{
+  "schema_version": "experimental-comparison-plan-v1",
+  "status": "PREPARATION_ONLY_NOT_RUN",
+  "source_commit": null,
+  "dataset_freeze": false,
+  "rights_confirmed": false,
+  "gpu_execution_approved": false,
+  "prompt_profile": "character_grounded v1.4",
+  "planned_profiles": [
+    {"story": "qwen3b", "quantization": "none", "image": "sdxl"},
+    {"story": "qwen7b", "quantization": "bnb4", "image": "sdxl"},
+    {"story": "qwen3b", "quantization": "none", "image": "flux"},
+    {"story": "qwen7b", "quantization": "bnb4", "image": "flux"}
+  ],
+  "cases": [
+    {"case_id": "private_book_repair", "summary_sha256": null},
+    {"case_id": "private_ball_help", "summary_sha256": null},
+    {"case_id": "private_chair_repair", "summary_sha256": null},
+    {"case_id": "new_garden_cooperation", "summary_sha256": null},
+    {"case_id": "new_power_outage", "summary_sha256": null},
+    {"case_id": "new_named_classmates", "summary_sha256": null}
+  ],
+  "story_comparison": "Same independent inputs/messages/profile/budget; model plus quantization comparison, not parameter-count-only causal effect",
+  "image_comparison": "Use identical frozen accepted Storyboard per case for both image backends to isolate image quality; report end-to-end comparison separately",
+  "max_initial_calls_per_case_profile": 1,
+  "max_repairs_per_case_profile": 2,
+  "max_image_calls_per_completed_case_profile": 4,
+  "semantic_triggered_repair": false,
+  "seeds": [43,44,45,46],
+  "dimensions": [1024,1024],
+  "human_review_status": "pending_human_review",
+  "results": null
+}
