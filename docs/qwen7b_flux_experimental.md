@@ -87,7 +87,7 @@ Guard trước download cho experimental CLI/loaders:
 - Qwen NF4 cần free VRAM8GiB; 7B FP16 cần18GiB nên T4 bị chặn. FLUX NF4 cần12GiB;
   FLUX không quant cần26GiB nên T4 bị chặn. Đây là operational floors, không phải
   dự đoán peak hoặc bằng chứng memory fit.
-- Shared cache explicit:70GiB free khi có FLUX,40GiB cho CLI7B+SDXL; standalone
+- Shared cache explicit:70GiB free ở preflight chung trước hai models khi có FLUX,40GiB cho CLI7B+SDXL; FLUX loader kiểm52GiB cho payload riêng31.41GiB sau Qwen download, tránh tính lại payload Qwen. Standalone
   experimental Qwen loader giữ25GiB. FLUX payload gốc31.41GiB + Qwen7B14.19GiB;
   quantize lúc load vẫn tải checkpoint gốc. Không tải root single-file FLUX trùng.
 - Host MemAvailable tối thiểu24GiB cho FLUX resident NF4,32GiB khi model offload;

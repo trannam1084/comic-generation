@@ -62,7 +62,7 @@ def _load_flux(config):
     check_packages(requirements)
     import torch
     check_cuda_device(torch, config.device, minimum_free_gib=12 if config.quantization == 'bnb4' else 26)
-    check_download_resources(config.cache_dir, minimum_cache_gib=70,
+    check_download_resources(config.cache_dir, minimum_cache_gib=52,
                              minimum_ram_gib=32 if config.offload == 'model' else 24)
     from diffusers import FluxPipeline, FluxTransformer2DModel, FlowMatchEulerDiscreteScheduler
     from transformers import T5EncoderModel

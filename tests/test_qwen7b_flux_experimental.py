@@ -192,6 +192,11 @@ def test_real_flux_loader_api_with_stub_libraries(monkeypatch,offload):
     monkeypatch.setitem(sys.modules,'transformers',SimpleNamespace(T5EncoderModel=Component,BitsAndBytesConfig=Quant))
     assert _load_flux(FluxConfig(cache_dir='/tmp/synthetic-cache',offload=offload)) is pipe
     assert [c[0] for c in calls[:3]]==['packages','gpu','storage']
+    phase_budget=calls[2][1]['minimum_cache_gib']*guards.GIB
+    # Invariant from pinned metadata, not a claim about runtime peaks.
+    assert 70*guards.GIB-15231271888 >= phase_budget
+    assert phase_budget-33720953870 > 20*guards.GIB
+    assert calls[2][1]['minimum_ram_gib']==(32 if offload=='model' else 24)
     for c in calls[3:]:
         assert c[1]==FLUX_MODEL_ID and c[2]['revision']==FLUX_REVISION and c[2]['torch_dtype'] is fp16
         if c[0]=='component':
